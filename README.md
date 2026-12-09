@@ -3,6 +3,23 @@
 A SystemVerilog AXI4-Lite register peripheral and a self-checking UVM testbench.
 The regression runs with Docker, Verilator 5.054, and Accellera UVM 2020.3.1.
 
+[![AXI4-Lite UVM verification](https://github.com/sinjinigupta01/AXI4-Lite-UVM-Verification/actions/workflows/verification.yml/badge.svg?branch=main)](https://github.com/sinjinigupta01/AXI4-Lite-UVM-Verification/actions/workflows/verification.yml)
+
+## Regression results
+
+The implementation pull request documents successful local smoke and regression runs using Verilator 5.054 and Accellera UVM 2020.3.1. The pull request GitHub Actions workflow also passed.
+
+| Regression seed | Reads checked | Writes checked | UVM errors / fatals |
+| --- | ---: | ---: | ---: |
+| 1 | 96 | 90 | 0 |
+| 17 | 96 | 90 | 0 |
+| 101 | 96 | 90 | 0 |
+| Total | 288 | 270 | 0 |
+
+All defined read and write functional coverage bins were hit in each regression. This represents coverage of the specified test plan, not full AXI4-Lite protocol compliance or 100% RTL code coverage.
+
+See [PR #1 validation](https://github.com/sinjinigupta01/AXI4-Lite-UVM-Verification/pull/1) and the [CI workflow history](https://github.com/sinjinigupta01/AXI4-Lite-UVM-Verification/actions/workflows/verification.yml).
+
 ## Register map
 
 | Byte address | Register | Access | Reset |
