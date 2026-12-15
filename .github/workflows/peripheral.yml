@@ -1,0 +1,36 @@
+name: AXI directed tests and synthesis
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  directed:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v5
+      - name: Install Verilator and Yosys
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y yosys
+          python3 -m pip install --target "$RUNNER_TEMP/tools" verilator==5.54.0
+          echo "$RUNNER_TEMP/tools/verilator/bin" >> "$GITHUB_PATH"
+          echo "VERILATOR_ROOT=$RUNNER_TEMP/tools/verilator" >> "$GITHUB_ENV"
+          echo "CXXFLAGS=-std=c++20" >> "$GITHUB_ENV"
+      - name: Extended register checks
+        run: |
+          verilator --version
+          verilator --lint-only -Wall rtl/axi_lite_peripheral.sv
+          verilator --binary --timing -j 3 --top-module axi_peripheral_tb rtl/axi_lite_peripheral.sv tb/axi_peripheral_tb.sv
+          obj_dir/Vaxi_peripheral_tb | tee "$RUNNER_TEMP/peripheral.log"
+          grep -q '^PERIPHERAL_PASS' "$RUNNER_TEMP/peripheral.log"
+        shell: bash
+      - name: Synthesize and check the extended peripheral
+        run: yosys -p 'read_verilog -sv rtl/axi_lite_peripheral.sv; synth -top axi_lite_peripheral; check -assert; stat'
+      - name: Original four-register controls and ten mutations
+        run: python3 scripts/check_mutations.py
