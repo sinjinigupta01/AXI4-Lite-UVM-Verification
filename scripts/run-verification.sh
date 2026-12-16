@@ -4,8 +4,8 @@ cd "$(dirname "$0")/.."
 
 mode=${1:-all}
 case "$mode" in
-  smoke|regression|all) ;;
-  *) printf 'Usage: %s [smoke|regression|all]\n' "$0" >&2; exit 2 ;;
+  smoke|regression|ral|all) ;;
+  *) printf 'Usage: %s [smoke|regression|ral|all]\n' "$0" >&2; exit 2 ;;
 esac
 
 image=verilator/verilator:v5.054@sha256:da7845c38c2ab84133661a1b1e2d717d028fe0bc629cc06c77bb80571e610448
@@ -20,6 +20,22 @@ if [[ "$(git -C build/uvm rev-parse HEAD)" != "$uvm_revision" ]]; then
 fi
 
 container=(docker run --rm --user "$(id -u):$(id -g)" -v "$PWD:/src" -w /src)
+# Separate top and build directory keep the four-register regression independent.
+if [[ "$mode" == ral ]]; then
+  "${container[@]}" -e CCACHE_DIR=/src/build/ccache \
+    "$image" --binary --timing --assert -j "${BUILD_JOBS:-2}" \
+    --top-module tb_ral --Mdir build/ral --timescale 1ns/1ps -Wno-fatal \
+    +define+UVM_NO_DPI +incdir+build/uvm/src build/uvm/src/uvm_pkg.sv \
+    tb/axi_lite_if.sv rtl/axi_lite_peripheral.sv tb/axi_lite_pkg.sv \
+    tb/axi_ral_pkg.sv tb/tb_ral.sv 2>&1 | tee build/logs/ral_compile.log
+  "${container[@]}" --entrypoint /src/build/ral/Vtb_ral "$image" \
+    +UVM_TESTNAME=axi_ral_test 2>&1 | tee build/logs/ral.log
+  grep -Eq 'UVM_ERROR[[:space:]]*:[[:space:]]*0[[:space:]]*$' build/logs/ral.log
+  grep -Eq 'UVM_FATAL[[:space:]]*:[[:space:]]*0[[:space:]]*$' build/logs/ral.log
+  grep -Fq '[RAL_PASS]' build/logs/ral.log
+  exit 0
+fi
+
 "${container[@]}" -e CCACHE_DIR=/src/build/ccache \
   "$image" --binary --timing --assert --coverage -j "${BUILD_JOBS:-2}" \
   --top-module tb_top --Mdir build/obj --timescale 1ns/1ps -Wno-fatal \
@@ -48,3 +64,4 @@ if [[ "$mode" != smoke ]]; then
     run_test axi_regression_test "$seed"
   done
 fi
+

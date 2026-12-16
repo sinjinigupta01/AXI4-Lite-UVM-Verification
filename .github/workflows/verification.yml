@@ -23,3 +23,17 @@ jobs:
         with:
           name: uvm-verification
           path: build/logs/
+
+  ral:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v5
+      - name: Check extended UVM register model
+        run: scripts/run-verification.sh ral
+      - name: Upload register model logs
+        if: always()
+        uses: actions/upload-artifact@v6
+        with:
+          name: axi-ral
+          path: build/logs/ral*.log
