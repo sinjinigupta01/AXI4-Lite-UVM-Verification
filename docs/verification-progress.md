@@ -12,7 +12,7 @@ Shared branch `feature/axi-verification-subsystem` started at main c9f20e2 and f
 
 Reproduce with the [register specification and commands](extended-registers.md). The workflow [peripheral.yml](../.github/workflows/peripheral.yml) runs in parallel with the existing UVM job. The mutation score applies to the original directed bench only.
 
-Next, build the extended UVM register model against axi_lite_peripheral. Treat STATUS as an external snapshot, the counter and sticky flags as hardware-updated, and DEVICE_ID as constant. The FIFO addresses remain reserved until SPI integration.
+The next milestone at that point was the extended UVM register model against axi_lite_peripheral. Treat STATUS as an external snapshot, the counter and sticky flags as hardware-updated, and DEVICE_ID as constant. The standalone map reserves the FIFO addresses.
 
 
 ## 2 · Extended UVM register model · 2026-12-16
@@ -21,4 +21,32 @@ Run `scripts/run-verification.sh ral`. See [RAL notes](ral.md) for the adapter, 
 
 Local Verilator 5.054 and Accellera UVM 2020.3.1 ran the eight-word model with 449 successful observations, one expected rejected write, 930 value comparisons, 96 RW bits exercised, all 16 CONFIGURATION masks and two reset sweeps. Zero UVM errors or fatals. Of 90 UVM warnings, 88 concern intentional volatile mirror reads at quiescent points and two concern disabled DPI.
 
-Individual field.write expanded to a full register access in the initial run. The final mask sequence drives explicit strobes and checks the observed mask. Static backdoor reads cover seven values. Only CONTROL accepts a deposit. DEVICE_ID is constant. The next milestone needs a separate event-aware scoreboard for concurrency, including stalled responses and hardware events between reads.
+Individual field.write expanded to a full register access in the initial run. The final mask sequence drives explicit strobes and checks the observed mask. Static backdoor reads cover seven values. Only CONTROL accepts a deposit. DEVICE_ID is constant. Milestone 3 adds a separate event-aware scoreboard for concurrency, including stalled responses and hardware events between reads.
+
+## 3–6 · Accelerated implementation on December 17, 2026
+
+[Reproduction and fault guide](subsystem.md) · [tested RTL c01074c](https://github.com/sinjinigupta01/AXI4-Lite-UVM-Verification/commit/c01074c0e397d1309e6f6b7563df8f2253ee471d) · [verification jobs](https://github.com/sinjinigupta01/AXI4-Lite-UVM-Verification/actions/runs/50139038715) · [route reports](https://github.com/sinjinigupta01/AXI4-Lite-UVM-Verification/actions/runs/50139038381)
+
+| Experiment | Result |
+| --- | --- |
+| Concurrent pin-level stress, seeds 1–49 and 101 | 51,200 checked reads and 51,200 checked writes. 10,134 mapped same-address read/commit collisions within that traffic. No unexpected responses. |
+| Functional targets | 80/80 planned combinations. All four reset windows at delays 0–3. |
+| DUT-only instrumentation | Line 18/18, branch 18/18, toggle 1,230/1,274 (96.55%). No manual exclusions. |
+| Fault injection | AXI 5/5 and SPI 3/3 detected, both controls clean before and after. |
+| Formal | Z3 k-induction passed with depth 5. All four covers reached in steps 3–4 with a bound of 12. |
+| End-to-end SPI | 256 checked words per mode per variant. 1,024 per variant, zero mismatches. Four deliberate aborts per variant excluded. |
+| RX register activity | Shift 32,696 transitions, indexed 5,002. 84.70% fewer over matched measurement windows, independently counted from VCD. |
+
+Results are from separate experiments. Do not add UVM replays to the standalone stress count, treat the original mutation suite as coverage of the new RTL, or interpret register activity as power savings.
+
+### Route snapshot at c01074c
+
+Nangate45 typical, 200 MHz, 0.5 ns I/O budget and 0.1 ns uncertainty. Values below use the precision in the original finish reports. Setup TNS was zero. Each route had zero reported setup, hold and final detailed-route violations.
+
+| Design | Cell area (µm²) | Worst setup (ns) | Worst hold (ns) |
+| --- | ---: | ---: | ---: |
+| Standalone | 3,242 | +3.57 | +0.01 |
+| Shift RX | 4,220 | +3.58 | 0.00 rounded |
+| Indexed RX | 4,283 | +3.75 | 0.00 rounded |
+
+The indexed build used 63 µm² more cell area. Compare the two integrated variants only. The standalone design has different ports. For the separate negative timing controls, see the [timing lab](../physical/slack_lab.tcl) and [checker](../physical/check_slack.py). Only the active in-memory uncertainty changes. The checker compares the worst setup and hold values, detects a deliberate violation of each type and compares all reported endpoints after restoring the original budget.

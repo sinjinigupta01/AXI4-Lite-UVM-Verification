@@ -1,0 +1,60 @@
+name: AXI and SPI route with timing exercises
+on:
+  workflow_dispatch:
+  pull_request:
+    paths: ['rtl/axi_spi.sv', 'physical/**', 'rtl/axi_lite_peripheral.sv', '.github/workflows/route.yml']
+permissions:
+  contents: read
+jobs:
+  route:
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        design: [standalone, shift, indexed]
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/checkout@v5
+        with:
+          repository: sinjinigupta01/SPI-Master-RTL-to-STA
+          ref: bc6d09c7fe748c27dc6fdfca2f2acd2b0d0d981b
+          path: build/spi
+          persist-credentials: false
+      - name: Prepare integrated parameter variant
+        if: matrix.design != 'standalone'
+        run: |
+          index=0
+          if [[ "${{ matrix.design }}" == indexed ]]; then index=1; fi
+          echo '`define AXI_SPI' > build/integrated.sv
+          cat build/spi/rtl/{reset_sync,spi_master}.sv rtl/axi_lite_peripheral.sv >> build/integrated.sv
+          sed "s/parameter RX_INDEXED=0/parameter RX_INDEXED=$index/" rtl/axi_spi.sv >> build/integrated.sv
+          sed -i 's/axi_lite_peripheral/axi_spi/g;s@/work/rtl/axi_spi.sv@/work/build/integrated.sv@' physical/config.mk physical/constraints.sdc
+      - name: Route and extract timing
+        shell: bash
+        run: |
+          mkdir -p build/pd
+          image=openroad/orfs@sha256:d858aa930ca63729862275a621ff36123df03486ebc867b43c217a08c3493fbe
+          docker pull "$image"
+          docker inspect --format '{{index .RepoDigests 0}}' "$image" | tee build/pd/image.txt
+          docker run --rm -v "$PWD:/work:ro" -v "$PWD/build/pd:/out" "$image" bash -lc '
+            set -e
+            cd /OpenROAD-flow-scripts/flow
+            make DESIGN_CONFIG=/work/physical/config.mk WORK_HOME=/out finish
+            tool=$(command -v openroad || find /OpenROAD-flow-scripts -type f -name openroad -executable | head -1)
+            "$tool" -no_init -exit /work/physical/slack_lab.tcl
+          ' 2>&1 | tee build/pd/route.log
+          grep -E 'tns max|worst slack|slack \(MET\)|violation count' build/pd/reports/*/*/*/6_finish.rpt
+          python3 physical/check_slack.py build/pd | tee build/pd/slack.txt
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: timing-${{ matrix.design }}
+          path: |
+            build/pd/*.rpt
+            build/pd/slack.txt
+            build/pd/image.txt
+            build/pd/route.log
+            build/pd/reports
+            build/pd/results/**/*.def
+            build/pd/results/**/*.gds

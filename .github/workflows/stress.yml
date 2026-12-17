@@ -1,0 +1,48 @@
+name: Concurrent AXI and formal
+on: [pull_request, workflow_dispatch]
+permissions:
+  contents: read
+jobs:
+  uvm:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v5
+      - run: bash scripts/stress-uvm.sh
+  formal:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v5
+      - uses: YosysHQ/setup-oss-cad-suite@v3
+      - run: sby -f formal/axi.sby
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: formal-traces
+          path: formal/axi_*/*/*.vcd
+  integration:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/checkout@v5
+        with:
+          repository: sinjinigupta01/SPI-Master-RTL-to-STA
+          ref: bc6d09c7fe748c27dc6fdfca2f2acd2b0d0d981b
+          path: build/spi
+          persist-credentials: false
+      - name: Install Verilator
+        run: |
+          python3 -m pip install --target "$RUNNER_TEMP/tools" verilator==5.54.0
+          echo "$RUNNER_TEMP/tools/verilator/bin" >> "$GITHUB_PATH"
+          echo "VERILATOR_ROOT=$RUNNER_TEMP/tools/verilator" >> "$GITHUB_ENV"
+          echo "CXXFLAGS=-std=c++20" >> "$GITHUB_ENV"
+      - run: bash scripts/subsystem.sh
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: subsystem-logs
+          path: |
+            build/logs
+            build/stress
+            build/*.vcd

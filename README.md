@@ -5,7 +5,13 @@ The regression runs with Docker, Verilator 5.054, and Accellera UVM 2020.3.1.
 
 [![AXI4-Lite UVM verification](https://github.com/sinjinigupta01/AXI4-Lite-UVM-Verification/actions/workflows/verification.yml/badge.svg?branch=main)](https://github.com/sinjinigupta01/AXI4-Lite-UVM-Verification/actions/workflows/verification.yml)
 
-## Regression results
+## Extended verification and SPI integration
+
+[Measured results](docs/verification-progress.md) · [Commands, register map and eight reproducible debugging exercises](docs/subsystem.md) · [UVM RAL](docs/ral.md)
+
+The extended SystemVerilog peripheral supports overlapping reads and writes. The stress bench checked 102,400 transactions over 50 seeds. The SPI wrapper adds two four-entry FIFOs and masked interrupts. Each RX variant passed 1,024 loopback words. See the results for formal scope, coverage denominators and physical timing.
+
+## Original four-register regression results
 
 The implementation pull request documents successful local smoke and regression runs using Verilator 5.054 and Accellera UVM 2020.3.1. The pull request GitHub Actions workflow also passed.
 
@@ -64,7 +70,7 @@ combination listed below.
 | Backpressure | Hold off read and write response acceptance. Assertions check that valid and payloads stay stable until accepted. |
 | Coverage | Require all mapped registers, both invalid-address categories on reads and writes, and all strobe masks. Cross observed response by stall for reads and observed channel order by response by stall for writes. |
 
-The driver issues one operation at a time. The regression covers read-after-write
+The original driver issues one operation at a time. The regression covers read-after-write
 ordering and independent write handshakes. Concurrent read/write traffic and
 reset during a transaction are outside its scope.
 

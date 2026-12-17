@@ -1,0 +1,69 @@
+// Safety has no eventual-ready assumption. Check bounded response production,
+// not retirement by a master that may hold READY low forever.
+reg past_valid = 0;
+reg pending_a, pending_w;
+always @(posedge clk) begin
+  past_valid <= 1;
+  if (!past_valid) assume(!rst_n);
+  if (!rst_n) begin
+    pending_a <= 0;
+    pending_w <= 0;
+  end else begin
+    if (awvalid && awready) pending_a <= 1;
+    if (wvalid && wready) pending_w <= 1;
+    if (bvalid && bready) begin
+      pending_a <= 0;
+      pending_w <= 0;
+    end
+    if (past_valid) begin
+      assert(pending_a == (have_aw || bvalid));
+      assert(pending_w == (have_w || bvalid));
+      assert(!(have_aw && bvalid));
+      assert(!(have_w && bvalid));
+    end
+  end
+  if (past_valid && !$past(rst_n)) begin
+    assert(!rvalid && !bvalid && !have_aw && !have_w);
+    assert(!(control_o | configuration_o | interrupt_status | error_status |
+             interrupt_enable | performance_counter));
+  end
+  if (past_valid && $past(rst_n)) begin
+    if (rst_n) begin
+      if ($past(awvalid && !awready)) assume(awvalid && awaddr == $past(awaddr));
+      if ($past(wvalid && !wready)) assume(wvalid && {wdata,wstrb} == $past({wdata,wstrb}));
+      if ($past(arvalid && !arready)) assume(arvalid && araddr == $past(araddr));
+    end
+    assert(rvalid == $past((arvalid && arready) || (rvalid && !rready)));
+    assert(bvalid == $past((have_aw && have_w) || (bvalid && !bready)));
+    if ($past(rvalid && !rready)) assert({rdata,rresp} == $past({rdata,rresp}));
+    if ($past(bvalid && !bready)) assert(bresp == $past(bresp));
+    if ($past(awready && awvalid)) assert(have_aw && address_q == $past(awaddr));
+    if ($past(wready && wvalid)) assert(have_w && {data_q,strobe_q} == $past({wdata,wstrb}));
+    if ($past(commit)) assert(bresp == ($past(address_q == 0 || address_q == 8 ||
+      address_q == 12 || address_q == 16 || address_q == 20) ? 0 : 2));
+    if ($past(arvalid && arready)) begin
+      assert(rresp == ($past(araddr[31:5] == 0 && araddr[1:0] == 0) ? 0 : 2));
+      if (rresp == 2) assert(rdata == 0);
+      if ($past(araddr == DEVICE_ID)) assert(rdata == 32'h41584901);
+      if ($past(araddr == STATUS)) assert(rdata == $past(status_i));
+      if ($past(araddr == CONTROL)) assert(rdata == $past(control_o));
+      if ($past(araddr == PERFORMANCE_COUNTER)) assert(rdata == $past(performance_counter));
+    end
+    assert(performance_counter == $past(performance_counter) + $past(transfer_done_i));
+    assert(irq_o == |(interrupt_status & interrupt_enable));
+    for (integer lane=0;lane<4;lane=lane+1) begin
+      assert(control_o[8*lane+:8] == ($past(commit && address_q==0 && strobe_q[lane]) ?
+        $past(data_q[8*lane+:8]) : $past(control_o[8*lane+:8])));
+      assert(configuration_o[8*lane+:8] == ($past(commit && address_q==16 && strobe_q[lane]) ?
+        $past(data_q[8*lane+:8]) : $past(configuration_o[8*lane+:8])));
+      assert(interrupt_enable[8*lane+:8] == ($past(commit && address_q==12 && strobe_q[lane]) ?
+        $past(data_q[8*lane+:8]) : $past(interrupt_enable[8*lane+:8])));
+    end
+    assert(interrupt_status == $past((interrupt_status & ~clear_irq) | interrupt_set_i));
+    assert(error_status == $past((error_status & ~clear_err) | error_set_i));
+    cover(bvalid && !bready && rvalid && !rready);
+    cover(commit && arready && arvalid && araddr == address_q && araddr == 0);
+    cover(|(clear_irq & interrupt_set_i));
+    cover(!rst_n && have_w && !have_aw);
+  end
+end
