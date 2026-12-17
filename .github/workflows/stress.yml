@@ -1,0 +1,22 @@
+name: Concurrent AXI and formal
+on: [pull_request, workflow_dispatch]
+permissions:
+  contents: read
+jobs:
+  uvm:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v5
+      - run: bash scripts/stress-uvm.sh
+  formal:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v5
+      - uses: YosysHQ/setup-oss-cad-suite@v3
+      - run: sby -f formal/axi.sby
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: formal-traces
+          path: formal/axi_*/*/*.vcd

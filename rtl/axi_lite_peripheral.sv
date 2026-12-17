@@ -109,4 +109,7 @@ module axi_lite_peripheral (
       rvalid <= 0;
     end
   end
+`ifdef FORMAL
+  `include "checks.svh"
+`endif
 endmodule
