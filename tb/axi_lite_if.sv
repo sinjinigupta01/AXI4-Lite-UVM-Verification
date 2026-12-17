@@ -7,6 +7,7 @@ interface axi_lite_if(input logic clk);
   logic arvalid, arready, rvalid, rready;
 
   assert property (@(posedge clk) disable iff (!rst_n)
+    // Hold stalled responses stable.
     bvalid && !bready |=> bvalid && $stable(bresp));
   assert property (@(posedge clk) disable iff (!rst_n)
     rvalid && !rready |=> rvalid && $stable({rresp, rdata}));

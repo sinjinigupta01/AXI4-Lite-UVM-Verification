@@ -16,6 +16,7 @@ module axi_lite_regs (
     return addr < 32'd16 && addr[1:0] == 2'b00;
   endfunction
 
+  // Allow one outstanding write.
   assign awready = rst_n && !have_address && !bvalid;
   assign wready = rst_n && !have_data && !bvalid;
   assign arready = rst_n && !rvalid;
@@ -45,6 +46,7 @@ module axi_lite_regs (
       end
       if (bvalid && bready)
         bvalid <= 0;
+      // Commit both halves together.
       if (have_address && have_data) begin
         have_address <= 0;
         have_data <= 0;

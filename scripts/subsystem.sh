@@ -4,6 +4,7 @@ mkdir -p build/logs
 verilator --binary --assert --timing --coverage -j 3 --top stress_top \
   rtl/axi_lite_peripheral.sv tb/stress_top.sv
 python3 scripts/stress.py | tee build/logs/stress-summary.log
+# Compare both receiver implementations.
 for i in 0 1; do
   verilator --binary --trace --assert --timing --timescale 1ns/1ps -DAXI_SPI \
     --top spi_loop -GRX_INDEXED=$i --Mdir obj_spi$i -j 3 \
