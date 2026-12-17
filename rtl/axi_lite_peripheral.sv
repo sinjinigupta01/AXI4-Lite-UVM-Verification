@@ -12,6 +12,12 @@ module axi_lite_peripheral (
   input  logic [31:0] status_i, interrupt_set_i, error_set_i,
   input  logic transfer_done_i,
   output logic [31:0] control_o, configuration_o,
+`ifdef AXI_SPI
+  output wire tx_request, rx_request,
+  output wire [7:0] tx_data,
+  input wire tx_full, rx_empty,
+  input wire [7:0] rx_data,
+`endif
   output logic irq_o
 );
   localparam logic [31:0] CONTROL = 'h00, STATUS = 'h04,
@@ -30,6 +36,11 @@ module axi_lite_peripheral (
   wire [31:0] clear_irq = (commit && address_q == INTERRUPT_STATUS) ? selected_data : 0;
   wire [31:0] clear_err = (commit && address_q == ERROR_STATUS) ? selected_data : 0;
 
+`ifdef AXI_SPI
+  assign tx_request = rst_n && commit && address_q == 32'h20 && strobe_q[0];
+  assign tx_data = data_q[7:0];
+  assign rx_request = arvalid && arready && araddr == 32'h24;
+`endif
   assign awready = rst_n && !have_aw && !bvalid;
   assign wready  = rst_n && !have_w && !bvalid;
   assign arready = rst_n && !rvalid;
@@ -76,6 +87,9 @@ module axi_lite_peripheral (
           CONFIGURATION: configuration_o <= (configuration_o & ~mask) | selected_data;
           INTERRUPT_ENABLE: interrupt_enable <= (interrupt_enable & ~mask) | selected_data;
           INTERRUPT_STATUS, ERROR_STATUS: ; // Updated above on every cycle.
+ `ifdef AXI_SPI
+          32'h20: if (strobe_q[0] && tx_full) bresp <= SLVERR;
+ `endif
           default: bresp <= SLVERR;
         endcase
       end
@@ -100,6 +114,12 @@ module axi_lite_peripheral (
         ERROR_STATUS: rdata <= error_status;
         PERFORMANCE_COUNTER: rdata <= performance_counter;
         DEVICE_ID: rdata <= 32'h4158_4901;
+`ifdef AXI_SPI
+        32'h24: begin
+          rdata <= rx_empty ? 0 : {24'b0,rx_data};
+          if (rx_empty) rresp <= SLVERR;
+        end
+`endif
         default: begin
           rdata <= 0;
           rresp <= SLVERR;

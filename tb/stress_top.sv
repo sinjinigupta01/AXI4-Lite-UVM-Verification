@@ -15,6 +15,28 @@ interface stress_if(input logic clk);
   bit [15:0] resets;
   int policy;
 
+  assert property (@(posedge clk) !rst_n |=> !rvalid && !bvalid);
+  assert property (@(posedge clk) !rst_n |=> !irq && ctrl==0 && cfg==0);
+  assert property (@(posedge clk) disable iff (!rst_n) bvalid && !bready |=> bvalid && $stable(bresp));
+  assert property (@(posedge clk) disable iff (!rst_n) rvalid && !rready |=> rvalid && $stable({rresp,rdata}));
+  assert property (@(posedge clk) disable iff (!rst_n) bvalid |-> !awready && !wready);
+  assert property (@(posedge clk) disable iff (!rst_n) rvalid |-> !arready);
+  assert property (@(posedge clk) disable iff (!rst_n) arvalid && arready |=> rvalid);
+  assert property (@(posedge clk) disable iff (!rst_n) rvalid && rready |=> !rvalid);
+  assert property (@(posedge clk) disable iff (!rst_n) bvalid && bready |=> !bvalid);
+  assert property (@(posedge clk) disable iff (!rst_n) awvalid && awready |=> !awready);
+  assert property (@(posedge clk) disable iff (!rst_n) wvalid && wready |=> !wready);
+  assert property (@(posedge clk) disable iff (!rst_n) awvalid && awready && wvalid && wready |=> !bvalid);
+  assert property (@(posedge clk) disable iff (!rst_n) bvalid |-> bresp inside {0,2});
+  assert property (@(posedge clk) disable iff (!rst_n) rvalid |-> rresp inside {0,2});
+  assert property (@(posedge clk) disable iff (!rst_n) rvalid && rresp==2 |-> rdata==0);
+  assert property (@(posedge clk) disable iff (!rst_n) arvalid && arready && araddr==28 |=> rdata==32'h41584901);
+  assert property (@(posedge clk) disable iff (!rst_n) arvalid && arready && araddr==4 |=> rdata==$past(status));
+  assert property (@(posedge clk) disable iff (!rst_n) arvalid && arready && araddr==0 |=> rdata==$past(ctrl));
+  assert property (@(posedge clk) disable iff (!rst_n) arvalid && arready && araddr==16 |=> rdata==$past(cfg));
+  assert property (@(posedge clk) disable iff (!rst_n) arvalid && arready && (araddr>=32 || araddr[1:0]!=0) |=> rresp==2);
+  assert property (@(posedge clk) disable iff (!rst_n) arvalid && arready && araddr<32 && araddr[1:0]==0 |=> rresp==0);
+
   function automatic int target();
     case ($urandom_range(11))
       8: return 3;
@@ -49,8 +71,8 @@ interface stress_if(input logic clk);
           writes++; wc[4*order_id+2*be+bs]=1; b=0;
         end else bs=1;
       end
-        if ((awvalid&&!awready)||(wvalid&&!wready)||(arvalid&&!arready))
-          $fatal(1,"unexpected backpressure");
+      if ((awvalid&&!awready)||(wvalid&&!wready)||(arvalid&&!arready))
+        $fatal(1,"unexpected backpressure");
       accept_a=awvalid&&awready; accept_d=wvalid&&wready; accept_r=arvalid&&arready;
       if (accept_r) begin
         r=1; rs=0; re=(araddr>=32 || araddr[1:0]!=0);
@@ -108,10 +130,11 @@ interface stress_if(input logic clk);
         t++; if (t>100) $fatal(1,"timeout");
       end while(t<=da||t<=dw||t<=dr||a||d||b||r);
       policy=(awaddr==0||awaddr==12||awaddr==16)?0:(awaddr==8||awaddr==20)?1:2;
-      mc[16*policy+wstrb]=1;
+      mc[16*policy+int'(wstrb)]=1;
     end
     awvalid=0; wvalid=0; arvalid=0; tick();
     if(reads!=1024||writes!=1024||collisions==0||!(&resets)||a||d||b||r) $fatal(1,"drain");
+    reset_bus(); tick();
     $display("STRESS_PASS %0d %0d %0d %0d %h %h %h %h",seed,reads,writes,collisions,wc,rc,mc,resets);
   endtask
 endinterface
