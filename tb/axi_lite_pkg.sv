@@ -72,6 +72,7 @@ package axi_lite_pkg;
           end
           bus.bready = 1;
           do @(posedge bus.clk); while (!bus.bvalid);
+          req.resp = bus.bresp;
           @(negedge bus.clk);
           bus.bready = 0;
         end else begin
@@ -86,6 +87,8 @@ package axi_lite_pkg;
             bus.rready = 1;
           end
           do @(posedge bus.clk); while (!bus.rvalid);
+          req.data = bus.rdata;
+          req.resp = bus.rresp;
           @(negedge bus.clk);
           bus.rready = 0;
         end
@@ -428,3 +431,4 @@ package axi_lite_pkg;
     endfunction
   endclass
 endpackage
+
