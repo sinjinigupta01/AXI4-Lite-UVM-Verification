@@ -22,9 +22,9 @@ All offsets are byte addresses. Each register uses 32 bits. The active-low synch
 * Writes to RO addresses always return SLVERR, even with zero strobes. Misaligned or unmapped accesses return SLVERR and invalid reads return zero. Rejected writes have no software side effects. Hardware updates continue independently.
 * AW and W may arrive in either order. Commit occurs one rising edge after both halves have been captured. B and R responses remain stable until acceptance. There is one outstanding operation per direction. An AR handshake coincident with commit or a hardware update observes the previous stored state. STATUS samples the live input on the AR edge.
 
-## SPI integration plan
+## SPI integration
 
-Reserve 0x20 for a low-byte TX push and 0x24 for a low-byte RX pop. Both addresses currently return SLVERR. Plan a FIFO interface with tx_push, tx_data[7:0], tx_full, rx_pop, rx_data[7:0] and rx_empty. Generate a single push at write commit and a single pop at AR acceptance with the front byte captured before the pop. Stalled responses must never repeat either action. Reject overflow and underflow, latching events in ERROR_STATUS. Feed transfer completion to transfer_done_i. Synchronize external events before this block. Assign control, mode and interrupt bit fields with the SPI wrapper.
+The standalone top rejects 0x20 and 0x24. In the [SPI wrapper](subsystem.md), compile with AXI_SPI to use TX at 0x20 and RX at 0x24. A low-byte write pushes once on commit and an accepted read pops once at AR. See the wrapper contract for interrupt and error fields.
 
 ## Reproduce
 

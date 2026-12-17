@@ -1,4 +1,4 @@
-name: Standalone AXI route
+name: AXI and SPI route with timing exercises
 on:
   workflow_dispatch:
   pull_request:
@@ -38,15 +38,21 @@ jobs:
           docker pull "$image"
           docker inspect --format '{{index .RepoDigests 0}}' "$image" | tee build/pd/image.txt
           docker run --rm -v "$PWD:/work:ro" -v "$PWD/build/pd:/out" "$image" bash -lc '
+            set -e
             cd /OpenROAD-flow-scripts/flow
             make DESIGN_CONFIG=/work/physical/config.mk WORK_HOME=/out finish
+            tool=$(command -v openroad || find /OpenROAD-flow-scripts -type f -name openroad -executable | head -1)
+            "$tool" -no_init -exit /work/physical/slack_lab.tcl
           ' 2>&1 | tee build/pd/route.log
           grep -E 'tns max|worst slack|slack \(MET\)|violation count' build/pd/reports/*/*/*/6_finish.rpt
+          python3 physical/check_slack.py build/pd | tee build/pd/slack.txt
       - uses: actions/upload-artifact@v4
         if: always()
         with:
           name: timing-${{ matrix.design }}
           path: |
+            build/pd/*.rpt
+            build/pd/slack.txt
             build/pd/image.txt
             build/pd/route.log
             build/pd/reports
