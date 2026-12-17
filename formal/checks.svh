@@ -1,9 +1,10 @@
-// Safety has no eventual-ready assumption. Check bounded response production,
-// not retirement by a master that may hold READY low forever.
+// READY may stall indefinitely.
+// Prove response production and retention.
 reg past_valid = 0;
 reg pending_a, pending_w;
 always @(posedge clk) begin
   past_valid <= 1;
+  // Start from reset.
   if (!past_valid) assume(!rst_n);
   if (!rst_n) begin
     pending_a <= 0;
@@ -16,6 +17,7 @@ always @(posedge clk) begin
       pending_w <= 0;
     end
     if (past_valid) begin
+      // Track each accepted half.
       assert(pending_a == (have_aw || bvalid));
       assert(pending_w == (have_w || bvalid));
       assert(!(have_aw && bvalid));
@@ -29,6 +31,7 @@ always @(posedge clk) begin
   end
   if (past_valid && $past(rst_n)) begin
     if (rst_n) begin
+      // Require stable stalled requests.
       if ($past(awvalid && !awready)) assume(awvalid && awaddr == $past(awaddr));
       if ($past(wvalid && !wready)) assume(wvalid && {wdata,wstrb} == $past({wdata,wstrb}));
       if ($past(arvalid && !arready)) assume(arvalid && araddr == $past(araddr));
@@ -61,6 +64,7 @@ always @(posedge clk) begin
     end
     assert(interrupt_status == $past((interrupt_status & ~clear_irq) | interrupt_set_i));
     assert(error_status == $past((error_status & ~clear_err) | error_set_i));
+    // Exercise simultaneous response stalls.
     cover(bvalid && !bready && rvalid && !rready);
     cover(commit && arready && arvalid && araddr == address_q && araddr == 0);
     cover(|(clear_irq & interrupt_set_i));

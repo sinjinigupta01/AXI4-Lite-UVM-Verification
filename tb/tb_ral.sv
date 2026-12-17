@@ -31,8 +31,8 @@ module tb_ral;
   assign hw.sampled[6] = dut.performance_counter;
   assign hw.sampled[7] = 0; // no storage behind DEVICE_ID
 
-  // Force/release a variable between active edges. The next RTL write
-  // replaces the deposited value. No backdoor logic is synthesized.
+  // Deposit between active edges.
+  // Next write replaces deposit.
   always @(negedge clk) begin
     if (hw.deposit) begin
       force dut.control_o = hw.deposit_data;

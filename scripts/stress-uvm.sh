@@ -18,6 +18,7 @@ container=(docker run --rm --user "$(id -u):$(id -g)" -v "$PWD:/src" -w /src)
   -j 3 --top-module stress_top --Mdir build/uvm_stress --timescale 1ns/1ps -Wno-fatal \
   +define+UVM_NO_DPI +define+WITH_UVM +incdir+build/uvm/src build/uvm/src/uvm_pkg.sv \
   rtl/axi_lite_peripheral.sv tb/stress_top.sv
+# Replay the reference seeds.
 for seed in 1 17 101; do
   log=build/logs/stress_$seed.log
   "${container[@]}" --entrypoint /src/build/uvm_stress/Vstress_top "$image" \

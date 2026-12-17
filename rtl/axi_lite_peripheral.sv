@@ -1,4 +1,4 @@
-// Independent single-entry AW and W buffers. See docs/extended-registers.md.
+// Buffer AW and W independently.
 module axi_lite_peripheral (
   input  logic clk, rst_n,
   input  logic [31:0] awaddr, wdata, araddr,
@@ -8,7 +8,7 @@ module axi_lite_peripheral (
   output logic [1:0] bresp, rresp,
   output logic [31:0] rdata,
 
-  // Synchronous hardware inputs. Events are active for one cycle per occurrence.
+  // Single-cycle hardware events.
   input  logic [31:0] status_i, interrupt_set_i, error_set_i,
   input  logic transfer_done_i,
   output logic [31:0] control_o, configuration_o,
@@ -62,7 +62,7 @@ module axi_lite_peripheral (
       error_status <= 0;
       performance_counter <= 0;
     end else begin
-      // A concurrent event survives a software acknowledgement.
+      // Hardware sets override software clears.
       interrupt_status <= (interrupt_status & ~clear_irq) | interrupt_set_i;
       error_status <= (error_status & ~clear_err) | error_set_i;
       if (transfer_done_i)
@@ -96,7 +96,7 @@ module axi_lite_peripheral (
     end
   end
 
-  // Snapshot at the AR handshake, including during a simultaneous write commit.
+  // Snapshot before simultaneous writes.
   always_ff @(posedge clk) begin
     if (!rst_n) begin
       rvalid <= 0;

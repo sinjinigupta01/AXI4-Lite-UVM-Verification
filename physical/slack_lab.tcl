@@ -1,4 +1,4 @@
-# Reuse ONE fixed route. No resynthesis or edits to the project SDC.
+# Compare one fixed route.
 set base [lindex [glob /out/results/nangate45/*/base] 0]
 read_liberty [lindex [glob /out/objects/binary_libs/nangate45/*typical*.blib] 0]
 read_db $base/6_final.odb
@@ -13,6 +13,7 @@ if {[file exists $base/6_final.spef]} {
   read_spef /out/reextracted.spef
 }
 check_setup -verbose > /out/check_setup.rpt
+# Isolate setup and hold.
 foreach {label setup hold} {
   clean      0.10 0.10
   setup_bug  4.10 0.10

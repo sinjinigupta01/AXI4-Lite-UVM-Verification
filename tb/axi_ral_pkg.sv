@@ -1,4 +1,4 @@
-// Test-only hardware event controls and static, DPI-free backdoor.
+// DPI-free register access.
 interface ral_hw_if(input logic clk);
   bit [31:0] status, irq_set, err_set, deposit_data;
   bit done, deposit;
@@ -35,7 +35,7 @@ package axi_ral_pkg;
 
     virtual task write(uvm_reg_item rw);
       do_pre_write(rw);
-      // Deposits are supported only on CONTROL, while the bus is idle.
+      // Deposit only into idle CONTROL.
       if (id != CONTROL) rw.set_status(UVM_NOT_OK);
       else begin
         @(posedge hw.clk);
@@ -57,7 +57,7 @@ package axi_ral_pkg;
     endfunction
 
     function void build(string policy, bit changing, bit [31:0] reset_word, bit has_reset);
-      // Prediction enables fields by their starting byte. Split at WSTRB boundaries.
+      // Match fields to byte strobes.
       foreach (lane[i]) begin
         lane[i] = uvm_reg_field::type_id::create($sformatf("byte%0d", i));
         lane[i].configure(this, 8, 8*i, policy, changing,
@@ -119,8 +119,8 @@ package axi_ral_pkg;
     endfunction
   endclass
 
-  // UVM 2020.3.1 can expand field.write into a full-word access. For exact
-  // strobes issue a bus operation through the same adapter and sequencer.
+  // Field writes may expand.
+  // Drive byte strobes explicitly.
   class strobe_sequence extends uvm_sequence #(axi_item);
     axi_adapter adapter;
     uvm_reg_bus_op op;
@@ -199,7 +199,7 @@ package axi_ral_pkg;
       if (status != UVM_IS_OK) `uvm_fatal("READ",id.name())
       expect_word(id,"frontdoor",value,expected);
       expect_word(id,"predicted",model.words[id].get_mirrored_value(),expected);
-      // DEVICE_ID is a constant with no storage to sample.
+      // DEVICE_ID has no backing storage.
       if (id == DEVICE_ID) return;
       model.words[id].peek(status,value);
       if (status != UVM_IS_OK) `uvm_fatal("PEEK",id.name())
@@ -209,7 +209,7 @@ package axi_ral_pkg;
       uvm_status_e status;
       model.words[id].write(status,uvm_reg_data_t'(data),UVM_FRONTDOOR);
       if (status != UVM_IS_OK) `uvm_fatal("WRITE",id.name())
-      // Inspect before readback can repair a missed write prediction.
+      // Check prediction before readback.
       expect_word(id,"write prediction",model.words[id].get_mirrored_value(),expected);
       check_word(id,expected);
     endtask

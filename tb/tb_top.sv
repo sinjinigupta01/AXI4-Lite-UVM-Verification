@@ -18,6 +18,7 @@ module tb_top;
   );
 
   initial begin
+    // Release between sampling edges.
     bus.rst_n = 0;
     repeat (3) @(negedge clk);
     bus.rst_n = 1;

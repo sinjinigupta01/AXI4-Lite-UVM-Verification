@@ -1,190 +1,319 @@
-// The UVM and lightweight runners execute exactly the same bus cycles.
-interface stress_if(input logic clk);
-  logic rst_n, awvalid,wvalid,arvalid,bready,rready;
-  logic awready,wready,arready,bvalid,rvalid,irq;
-  logic [31:0] awaddr,wdata,araddr,rdata,ctrl,cfg,status,events,errors;
+// Both runners share this checker.
+interface stress_if (
+    input logic clk
+);
+  logic rst_n, awvalid, wvalid, arvalid, bready, rready;
+  logic awready, wready, arready, bvalid, rvalid, irq;
+  logic [31:0] awaddr, wdata, araddr, rdata, control_value, config_value, status, events, errors;
   logic [3:0] wstrb;
-  logic [1:0] bresp,rresp;
+  logic [1:0] bresp, rresp;
   logic done;
-  int unsigned model[8], addr, data, snapshot, mask, seed;
-  bit a,d,b,r,be,re,bs,rs;
-  int reads,writes,order_id,collisions;
-  bit [11:0] wc;
-  bit [3:0] rc;
-  bit [47:0] mc;
-  bit [15:0] resets;
+  int unsigned model[8], seed;
+  int unsigned write_addr, write_data, byte_mask, expected_read;
+  bit have_address, have_data, expect_b, expect_r;
+  bit write_error, read_error, write_stalled, read_stalled;
+  int reads, writes, write_order, collisions;
+  bit [11:0] write_bins;
+  bit [3:0] read_bins;
+  bit [47:0] mask_bins;
+  bit [15:0] reset_bins;
   int policy;
 
-  assert property (@(posedge clk) !rst_n |=> !rvalid && !bvalid);
-  assert property (@(posedge clk) !rst_n |=> !irq && ctrl==0 && cfg==0);
-  assert property (@(posedge clk) disable iff (!rst_n) bvalid && !bready |=> bvalid && $stable(bresp));
-  assert property (@(posedge clk) disable iff (!rst_n) rvalid && !rready |=> rvalid && $stable({rresp,rdata}));
-  assert property (@(posedge clk) disable iff (!rst_n) bvalid |-> !awready && !wready);
-  assert property (@(posedge clk) disable iff (!rst_n) rvalid |-> !arready);
-  assert property (@(posedge clk) disable iff (!rst_n) arvalid && arready |=> rvalid);
-  assert property (@(posedge clk) disable iff (!rst_n) rvalid && rready |=> !rvalid);
-  assert property (@(posedge clk) disable iff (!rst_n) bvalid && bready |=> !bvalid);
-  assert property (@(posedge clk) disable iff (!rst_n) awvalid && awready |=> !awready);
-  assert property (@(posedge clk) disable iff (!rst_n) wvalid && wready |=> !wready);
-  assert property (@(posedge clk) disable iff (!rst_n) awvalid && awready && wvalid && wready |=> !bvalid);
-  assert property (@(posedge clk) disable iff (!rst_n) bvalid |-> bresp inside {0,2});
-  assert property (@(posedge clk) disable iff (!rst_n) rvalid |-> rresp inside {0,2});
-  assert property (@(posedge clk) disable iff (!rst_n) rvalid && rresp==2 |-> rdata==0);
-  assert property (@(posedge clk) disable iff (!rst_n) arvalid && arready && araddr==28 |=> rdata==32'h41584901);
-  assert property (@(posedge clk) disable iff (!rst_n) arvalid && arready && araddr==4 |=> rdata==$past(status));
-  assert property (@(posedge clk) disable iff (!rst_n) arvalid && arready && araddr==0 |=> rdata==$past(ctrl));
-  assert property (@(posedge clk) disable iff (!rst_n) arvalid && arready && araddr==16 |=> rdata==$past(cfg));
-  assert property (@(posedge clk) disable iff (!rst_n) arvalid && arready && (araddr>=32 || araddr[1:0]!=0) |=> rresp==2);
-  assert property (@(posedge clk) disable iff (!rst_n) arvalid && arready && araddr<32 && araddr[1:0]==0 |=> rresp==0);
+  responses_reset:
+    assert property (@(posedge clk) !rst_n |=> !rvalid && !bvalid);
+  outputs_reset:
+    assert property (@(posedge clk) !rst_n |=> !irq && control_value == 0 && config_value == 0);
+  hold_write_response:
+    assert property (@(posedge clk) disable iff (!rst_n) bvalid && !bready |=> bvalid && $stable(bresp));
+  hold_read_response:
+    assert property (@(posedge clk) disable iff (!rst_n) rvalid && !rready |=> rvalid && $stable(
+      {rresp, rdata}
+  ));
+  block_next_write:
+    assert property (@(posedge clk) disable iff (!rst_n) bvalid |-> !awready && !wready);
+  block_next_read:
+    assert property (@(posedge clk) disable iff (!rst_n) rvalid |-> !arready);
+  read_response_due:
+    assert property (@(posedge clk) disable iff (!rst_n) arvalid && arready |=> rvalid);
+  retire_read:
+    assert property (@(posedge clk) disable iff (!rst_n) rvalid && rready |=> !rvalid);
+  retire_write:
+    assert property (@(posedge clk) disable iff (!rst_n) bvalid && bready |=> !bvalid);
+  buffer_address:
+    assert property (@(posedge clk) disable iff (!rst_n) awvalid && awready |=> !awready);
+  buffer_data:
+    assert property (@(posedge clk) disable iff (!rst_n) wvalid && wready |=> !wready);
+  wait_for_commit:
+    assert property (@(posedge clk) disable iff (!rst_n) awvalid && awready && wvalid && wready |=> !bvalid);
+  legal_bresp:
+    assert property (@(posedge clk) disable iff (!rst_n) bvalid |-> bresp inside {0, 2});
+  legal_rresp:
+    assert property (@(posedge clk) disable iff (!rst_n) rvalid |-> rresp inside {0, 2});
+  invalid_read_zero:
+    assert property (@(posedge clk) disable iff (!rst_n) rvalid && rresp == 2 |-> rdata == 0);
+  read_device_id:
+    assert property (@(posedge clk) disable iff (!rst_n) arvalid && arready && araddr==28 |=> rdata==32'h41584901);
+  snapshot_status:
+    assert property (@(posedge clk) disable iff (!rst_n) arvalid && arready && araddr==4 |=> rdata==$past(
+      status
+  ));
+  snapshot_control:
+    assert property (@(posedge clk) disable iff (!rst_n) arvalid && arready && araddr==0 |=> rdata==$past(
+      control_value
+  ));
+  snapshot_config:
+    assert property (@(posedge clk) disable iff (!rst_n) arvalid && arready && araddr==16 |=> rdata==$past(
+      config_value
+  ));
+  reject_bad_address:
+    assert property (@(posedge clk) disable iff (!rst_n) arvalid && arready && (araddr>=32 || araddr[1:0]!=0) |=> rresp==2);
+  accept_mapped_address:
+    assert property (@(posedge clk) disable iff (!rst_n) arvalid && arready && araddr<32 && araddr[1:0]==0 |=> rresp==0);
 
-  function automatic int target();
-    case ($urandom_range(11))
+  function automatic int random_address();
+    case ($urandom_range(
+        11
+    ))
       8: return 3;
       9: return 'h20;
       10: return $urandom | 1;
-      default: return $urandom_range(7)*4;
+      default: return $urandom_range(7) * 4;
     endcase
   endfunction
 
-  // All expected state comes from the pins, including hardware side effects.
+  // Predict from observed handshakes.
   task automatic tick();
-    bit accept_a,accept_d,accept_r;
+    bit take_aw, take_w, take_ar;
     int slot;
+    // Sample READY after signals settle.
     @(posedge clk);
     if (!rst_n) begin
-      a=0; d=0; b=0; r=0;
-      foreach(model[i]) model[i]=0;
-      model[7]='h41584901;
+      have_address = 0;
+      have_data = 0;
+      expect_b = 0;
+      expect_r = 0;
+      foreach (model[i]) model[i] = 0;
+      model[7] = 'h41584901;
     end else begin
-      if ({rvalid,bvalid} !== {r,b} || ctrl!==model[0] || cfg!==model[4] ||
+      if ({rvalid,bvalid} !== {expect_r,expect_b} || control_value!==model[0] || config_value!==model[4] ||
           irq!== (|(model[2]&model[3])))
-        $fatal(1,"STATE seed=%0d time=%0t",seed,$time);
-      if (r) begin
-        if (rdata!==snapshot || rresp!==(re?2'b10:2'b00)) $fatal(1,"READ %0t",$time);
+        $fatal(1, "STATE seed=%0d time=%0t", seed, $time);
+      if (expect_r) begin
+        if (rdata !== expected_read || rresp !== (read_error ? 2'b10 : 2'b00))
+          $fatal(1, "READ %0t", $time);
         if (rready) begin
-          reads++; rc[2*re+rs]=1; r=0;
-        end else rs=1;
+          reads++;
+          read_bins[2*read_error+read_stalled] = 1;
+          expect_r = 0;
+        end else read_stalled = 1;
       end
-      if (b) begin
-        if (bresp!==(be?2'b10:2'b00)) $fatal(1,"BRESP %0t",$time);
+      if (expect_b) begin
+        if (bresp !== (write_error ? 2'b10 : 2'b00)) $fatal(1, "BRESP %0t", $time);
         if (bready) begin
-          writes++; wc[4*order_id+2*be+bs]=1; b=0;
-        end else bs=1;
+          writes++;
+          write_bins[4*write_order+2*write_error+write_stalled] = 1;
+          expect_b = 0;
+        end else write_stalled = 1;
       end
-      if ((awvalid&&!awready)||(wvalid&&!wready)||(arvalid&&!arready))
-        $fatal(1,"unexpected backpressure");
-      accept_a=awvalid&&awready; accept_d=wvalid&&wready; accept_r=arvalid&&arready;
-      if (accept_r) begin
-        r=1; rs=0; re=(araddr>=32 || araddr[1:0]!=0);
-        snapshot=re?0:(araddr==4?status:model[araddr[4:2]]);
-        if (a&&d&&addr==araddr&&!re) collisions++;
+      if ((awvalid && !awready) || (wvalid && !wready) || (arvalid && !arready))
+        $fatal(1, "unexpected backpressure");
+      take_aw = awvalid && awready;
+      take_w  = wvalid && wready;
+      take_ar = arvalid && arready;
+      // Reads see precommit data.
+      if (take_ar) begin
+        expect_r = 1;
+        read_stalled = 0;
+        read_error = (araddr >= 32 || araddr[1:0] != 0);
+        expected_read = read_error ? 0 : (araddr == 4 ? status : model[araddr[4:2]]);
+        if (have_address && have_data && write_addr == araddr && !read_error) collisions++;
       end
-      if (a&&d) begin
-        a=0; d=0; b=1; bs=0; be=0; slot=addr>>2;
-        case(addr)
-          0,12,16: model[slot]=(model[slot]&~mask)|(data&mask);
-          8,20: model[slot]&=~(data&mask);
-          default: be=1;
+      if (have_address && have_data) begin
+        have_address = 0;
+        have_data = 0;
+        expect_b = 1;
+        write_stalled = 0;
+        write_error = 0;
+        slot = write_addr >> 2;
+        case (write_addr)
+          0, 12, 16: model[slot] = (model[slot] & ~byte_mask) | (write_data & byte_mask);
+          8, 20: model[slot] &= ~(write_data & byte_mask);
+          default: write_error = 1;
         endcase
       end
-      model[2]|=events; model[5]|=errors; model[6]+=done;
-      if (!a&&!d&&(accept_a||accept_d)) order_id=accept_a?(accept_d?0:1):2;
-      if (accept_a) begin a=1; addr=awaddr; end
-      if (accept_d) begin
-        d=1; data=wdata;
-        for(int i=0;i<4;i++) mask[8*i+:8]={8{wstrb[i]}};
+      // Hardware sets override clears.
+      model[2] |= events;
+      model[5] |= errors;
+      model[6] += done;
+      // First handshake determines write order.
+      if (!have_address && !have_data && (take_aw || take_w)) begin
+        if (take_aw && take_w) write_order = 0;
+        else if (take_aw) write_order = 1;
+        else write_order = 2;
+      end
+      if (take_aw) begin
+        have_address = 1;
+        write_addr   = awaddr;
+      end
+      if (take_w) begin
+        have_data  = 1;
+        write_data = wdata;
+        for (int i = 0; i < 4; i++) byte_mask[8*i+:8] = {8{wstrb[i]}};
       end
     end
     @(negedge clk);
   endtask
   task automatic reset_bus();
-    rst_n=0; awvalid=0; wvalid=0; arvalid=0; bready=0; rready=0;
-    done=0; events=0; errors=0; status=0;
-    tick(); rst_n=1;
+    rst_n = 0;
+    awvalid = 0;
+    wvalid = 0;
+    arvalid = 0;
+    bready = 0;
+    rready = 0;
+    done = 0;
+    events = 0;
+    errors = 0;
+    status = 0;
+    tick();
+    rst_n = 1;
   endtask
   task automatic run_bus();
-    int da,dw,dr,t;
-    if (!$value$plusargs("CASE=%d",seed)) seed=1;
+    int aw_delay, w_delay, ar_delay, cycle;
+    if (!$value$plusargs("CASE=%d", seed)) seed = 1;
     reset_bus();
-    // Abort each of the four pending states at each delay.
-    for(int delay=0;delay<4;delay++) for(int p=0;p<4;p++) begin
-      awvalid=(p==0||p==2); wvalid=(p==1||p==2); arvalid=p==3;
-      awaddr=0; araddr=0; wdata='1; wstrb=15;
-      tick(); awvalid=0; wvalid=0; arvalid=0;
-      if(p==2) tick();
-      repeat(delay) tick();
-      if (!(p==0?a&&!d:p==1?d&&!a:p==2?bvalid:rvalid)) $fatal(1,"reset window");
-      resets[4*p+delay]=1;
-      reset_bus();
-    end
-    repeat(1024) begin
-      awaddr=target(); araddr=target(); wdata=$urandom; wstrb=4'($urandom);
-      da=$urandom_range(3); dw=$urandom_range(3); dr=$urandom_range(5);
-      if ($urandom_range(3)==0) begin araddr=awaddr; dr=(da>dw?da:dw)+1; end
-      t=0;
-      do begin
-        awvalid=(t==da); wvalid=(t==dw); arvalid=(t==dr);
-        bready=1'($urandom); rready=1'($urandom);
-        events=$urandom; errors=$urandom; status=$urandom; done=1'($urandom);
+    // Vary reset timing per channel.
+    for (int delay = 0; delay < 4; delay++)
+      for (int reset_case = 0; reset_case < 4; reset_case++) begin
+        awvalid = (reset_case == 0 || reset_case == 2);
+        wvalid  = (reset_case == 1 || reset_case == 2);
+        arvalid = reset_case == 3;
+        awaddr  = 0;
+        araddr  = 0;
+        wdata   = '1;
+        wstrb   = 15;
         tick();
-        t++; if (t>100) $fatal(1,"timeout");
-      end while(t<=da||t<=dw||t<=dr||a||d||b||r);
-      policy=(awaddr==0||awaddr==12||awaddr==16)?0:(awaddr==8||awaddr==20)?1:2;
-      mc[16*policy+int'(wstrb)]=1;
+        awvalid = 0;
+        wvalid  = 0;
+        arvalid = 0;
+        if (reset_case == 2) tick();
+        repeat (delay) tick();
+        case (reset_case)
+          0: if (!have_address || have_data) $fatal(1, "expected AW only");
+          1: if (!have_data || have_address) $fatal(1, "expected W only");
+          2: if (!bvalid) $fatal(1, "expected stalled B");
+          3: if (!rvalid) $fatal(1, "expected stalled R");
+        endcase
+        reset_bins[4*reset_case+delay] = 1;
+        reset_bus();
+      end
+    repeat (1024) begin
+      awaddr = random_address();
+      araddr = random_address();
+      wdata = $urandom;
+      wstrb = 4'($urandom);
+      aw_delay = $urandom_range(3);
+      w_delay = $urandom_range(3);
+      ar_delay = $urandom_range(5);
+      if ($urandom_range(3) == 0) begin
+        araddr   = awaddr;
+        ar_delay = (aw_delay > w_delay ? aw_delay : w_delay) + 1;
+      end
+      cycle = 0;
+      do begin
+        awvalid = (cycle == aw_delay);
+        wvalid = (cycle == w_delay);
+        arvalid = (cycle == ar_delay);
+        bready = 1'($urandom);
+        rready = 1'($urandom);
+        events = $urandom;
+        errors = $urandom;
+        status = $urandom;
+        done = 1'($urandom);
+        tick();
+        cycle++;
+        if (cycle > 100) $fatal(1, "timeout");
+      end while (cycle <= aw_delay || cycle <= w_delay || cycle <= ar_delay || have_address ||
+                 have_data || expect_b || expect_r);
+      case (awaddr)
+        0,12,16: policy = 0;  // Read/write
+        8,20: policy = 1;     // Write one to clear
+        default: policy = 2;  // Rejected
+      endcase
+      mask_bins[16*policy+int'(wstrb)] = 1;
     end
-    awvalid=0; wvalid=0; arvalid=0; tick();
-    if(reads!=1024||writes!=1024||collisions==0||!(&resets)||a||d||b||r) $fatal(1,"drain");
-    reset_bus(); tick();
-    $display("STRESS_PASS %0d %0d %0d %0d %h %h %h %h",seed,reads,writes,collisions,wc,rc,mc,resets);
+    awvalid = 0;
+    wvalid  = 0;
+    arvalid = 0;
+    tick();
+    if (reads != 1024 || writes != 1024 || collisions == 0 || !(&reset_bins))
+      $fatal(1, "Incomplete traffic: reads=%0d writes=%0d collisions=%0d resets=%h",
+             reads, writes, collisions, reset_bins);
+    if (have_address || have_data || expect_b || expect_r)
+      $fatal(1, "Pending at drain: AW=%b W=%b B=%b R=%b", have_address, have_data, expect_b, expect_r);
+    reset_bus();
+    tick();
+    $display("STRESS_PASS %0d %0d %0d %0d %h %h %h %h", seed, reads, writes, collisions, write_bins,
+             read_bins, mask_bins, reset_bins);
   endtask
 endinterface
 
 module stress_top;
   bit clk;
-  always #5 clk=~clk;
-  stress_if s(clk);
-  axi_lite_peripheral dut(.clk(clk),.rst_n(s.rst_n),
-    .status_i(s.status),.interrupt_set_i(s.events),.error_set_i(s.errors),
-    .transfer_done_i(s.done),.control_o(s.ctrl),.configuration_o(s.cfg),.irq_o(s.irq),
-    .awaddr(s.awaddr),
-    .wdata(s.wdata),
-    .araddr(s.araddr),
-    .wstrb(s.wstrb),
-    .awvalid(s.awvalid),
-    .wvalid(s.wvalid),
-    .arvalid(s.arvalid),
-    .bready(s.bready),
-    .rready(s.rready),
-    .awready(s.awready),
-    .wready(s.wready),
-    .arready(s.arready),
-    .bvalid(s.bvalid),
-    .rvalid(s.rvalid),
-    .bresp(s.bresp),
-    .rresp(s.rresp),
-    .rdata(s.rdata));
+  always #5 clk = ~clk;
+  stress_if s (clk);
+  axi_lite_peripheral dut (
+      .clk(clk),
+      .rst_n(s.rst_n),
+      .status_i(s.status),
+      .interrupt_set_i(s.events),
+      .error_set_i(s.errors),
+      .transfer_done_i(s.done),
+      .control_o(s.control_value),
+      .configuration_o(s.config_value),
+      .irq_o(s.irq),
+      .awaddr(s.awaddr),
+      .wdata(s.wdata),
+      .araddr(s.araddr),
+      .wstrb(s.wstrb),
+      .awvalid(s.awvalid),
+      .wvalid(s.wvalid),
+      .arvalid(s.arvalid),
+      .bready(s.bready),
+      .rready(s.rready),
+      .awready(s.awready),
+      .wready(s.wready),
+      .arready(s.arready),
+      .bvalid(s.bvalid),
+      .rvalid(s.rvalid),
+      .bresp(s.bresp),
+      .rresp(s.rresp),
+      .rdata(s.rdata)
+  );
 `ifdef WITH_UVM
   import uvm_pkg::*;
   `include "uvm_macros.svh"
   class stress_test extends uvm_test;
     `uvm_component_utils(stress_test)
     virtual stress_if bus;
-    function new(string name,uvm_component parent);
-      super.new(name,parent);
+    function new(string name, uvm_component parent);
+      super.new(name, parent);
     endfunction
     task run_phase(uvm_phase phase);
       phase.raise_objection(this);
-      if(!uvm_config_db#(virtual stress_if)::get(this,"","vif",bus))
-        `uvm_fatal("BUS","No interface")
+      if (!uvm_config_db#(virtual stress_if)::get(this, "", "vif", bus))
+        `uvm_fatal("BUS", "No interface")
       bus.run_bus();
       phase.drop_objection(this);
     endtask
   endclass
   initial begin
-    uvm_config_db#(virtual stress_if)::set(null,"*","vif",s);
+    uvm_config_db#(virtual stress_if)::set(null, "*", "vif", s);
     run_test("stress_test");
   end
 `else
-  initial begin s.run_bus(); $finish; end
+  initial begin
+    s.run_bus();
+    $finish;
+  end
 `endif
 endmodule

@@ -62,6 +62,7 @@ package axi_lite_pkg;
         seq_item_port.get_next_item(req);
         @(negedge bus.clk);
         if (req.write) begin
+          // Drive AW and W independently.
           fork
             send_address(req.addr, req.order == DATA_FIRST ? 3 : 0);
             send_data(req.data, req.strb, req.order == ADDRESS_FIRST ? 3 : 0);
@@ -119,6 +120,7 @@ package axi_lite_pkg;
       forever begin
         @(posedge bus.clk);
         if (!bus.rst_n) begin
+          // Discard incomplete transfers on reset.
           pending_write = null;
           pending_read = null;
           saw_address = 0;
@@ -149,6 +151,7 @@ package axi_lite_pkg;
             `uvm_fatal("PROTOCOL", "BVALID preceded accepted AW and W")
           if (bus.bready) begin
             pending_write.resp = bus.bresp;
+            // Publish only accepted responses.
             observed.write(pending_write);
             pending_write = null;
             saw_address = 0;
@@ -250,6 +253,7 @@ package axi_lite_pkg;
       response_by_backpressure: cross response, backpressure;
     endgroup
 
+    // Cross ordering, response and stalls.
     covergroup writes_cg with function sample(write_order_t order, bit error_response,
                                               bit stalled, bit [3:0] strb);
       channel_order: coverpoint order;

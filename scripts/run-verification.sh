@@ -20,7 +20,7 @@ if [[ "$(git -C build/uvm rev-parse HEAD)" != "$uvm_revision" ]]; then
 fi
 
 container=(docker run --rm --user "$(id -u):$(id -g)" -v "$PWD:/src" -w /src)
-# Separate top and build directory keep the four-register regression independent.
+# Isolate the RAL build.
 if [[ "$mode" == ral ]]; then
   "${container[@]}" -e CCACHE_DIR=/src/build/ccache \
     "$image" --binary --timing --assert -j "${BUILD_JOBS:-2}" \
