@@ -1,0 +1,34 @@
+name: Standalone AXI route
+on:
+  workflow_dispatch:
+  pull_request:
+    paths: ['physical/**', 'rtl/axi_lite_peripheral.sv', '.github/workflows/route.yml']
+permissions:
+  contents: read
+jobs:
+  route:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v5
+      - name: Route and extract timing
+        shell: bash
+        run: |
+          mkdir -p build/pd
+          image=openroad/orfs:latest
+          docker pull "$image"
+          docker inspect --format '{{index .RepoDigests 0}}' "$image" | tee build/pd/image.txt
+          docker run --rm -v "$PWD:/work:ro" -v "$PWD/build/pd:/out" "$image" bash -lc '
+            cd /OpenROAD-flow-scripts/flow
+            make DESIGN_CONFIG=/work/physical/config.mk WORK_HOME=/out finish
+          ' 2>&1 | tee build/pd/route.log
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: standalone-timing
+          path: |
+            build/pd/image.txt
+            build/pd/route.log
+            build/pd/reports
+            build/pd/results/**/*.def
+            build/pd/results/**/*.gds
