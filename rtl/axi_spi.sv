@@ -1,30 +1,55 @@
-// All blocks share one clock.
-module axi_spi #(parameter RX_INDEXED=0) (
-  input  logic clk, rst_n,
-  input  logic [31:0] awaddr, wdata, araddr,
-  input  logic [3:0] wstrb,
-  input  logic awvalid, wvalid, arvalid, bready, rready,
-  output logic awready, wready, arready, bvalid, rvalid,
-  output logic [1:0] bresp, rresp,
-  output logic [31:0] rdata,
-  output logic irq_o, sclk, mosi, cs_n,
-  input  logic miso
+module axi_spi #(
+    parameter RX_INDEXED=0          // indexed RX writes
+) (
+    input  logic        clk,       // system clock
+    input  logic        rst_n,     // active low reset
+
+    input  logic [31:0] awaddr,    // write address
+    input  logic [31:0] wdata,     // write data
+    input  logic [31:0] araddr,    // read address
+    input  logic [3:0]  wstrb,     // byte enables
+    input  logic        awvalid, wvalid, arvalid,
+    input  logic        bready, rready,
+    output logic        awready, wready, arready,
+    output logic        bvalid, rvalid,
+    output logic [1:0]  bresp, rresp,
+    output logic [31:0] rdata,
+    output logic        irq_o,     // masked interrupt
+
+    output logic        sclk,      // serial clock
+    output logic        mosi,      // serial data out
+    output logic        cs_n,      // chip select
+    input  logic        miso       // serial data in
 );
-  wire [31:0] control, config_bits;
-  wire tx_request, rx_request, busy, done;
-  wire [7:0] tx_data, received;
-  logic [7:0] tx_fifo[4], rx_fifo[4];
-  logic [1:0] tx_write_ptr, tx_read_ptr, rx_write_ptr, rx_read_ptr;
-  logic [2:0] tx_count, rx_count;
-  wire tx_full = tx_count == 4, rx_empty = rx_count == 0;
-  wire overflow = tx_request && tx_full;
-  wire underflow = rx_request && rx_empty;
-  wire push = tx_request && !tx_full;
-  // Pop once at AR acceptance.
-  wire pop = rx_request && !rx_empty;
-  // Reserve one RX slot.
-  wire launch = control[0] && !busy && tx_count != 0 && rx_count < 4;
-  wire [31:0] status = {24'b0, busy, rx_count, tx_count, rx_empty};
+
+  localparam int DEPTH = 4;
+  localparam int PTR_BITS = $clog2(DEPTH);
+
+  logic [31:0] control, config_bits, status;
+  logic [7:0]  tx_data, received;
+  logic        tx_request, rx_request, busy, done;
+  logic        tx_full, rx_empty, overflow, underflow;
+  logic        push, pop, launch;
+
+  logic [7:0] tx_fifo[0:DEPTH-1];
+  logic [7:0] rx_fifo[0:DEPTH-1];
+  logic [PTR_BITS-1:0] tx_write_ptr, tx_read_ptr;
+  logic [PTR_BITS-1:0] rx_write_ptr, rx_read_ptr;
+  logic [PTR_BITS:0]   tx_count, rx_count;
+
+  // FIFO status
+  assign tx_full   = (tx_count == 3'(DEPTH));
+  assign rx_empty  = (rx_count == 0);
+  assign overflow  = tx_request && tx_full;
+  assign underflow = rx_request && rx_empty;
+
+  assign push = tx_request && !tx_full;   // write commit
+  assign pop  = rx_request && !rx_empty;  // read address accepted
+
+  // reserve one RX slot
+  assign launch = control[0] && !busy && (tx_count != 0) && (rx_count < 3'(DEPTH));
+  assign status = {24'b0, busy, rx_count, tx_count, rx_empty};
+
   axi_lite_peripheral regs (
       .control_o(control),
       .configuration_o(config_bits),
@@ -35,6 +60,7 @@ module axi_spi #(parameter RX_INDEXED=0) (
       .error_set_i({30'b0, underflow, overflow}),
       .*
   );
+
   spi_master #(
       .RX_INDEXED(RX_INDEXED)
   ) master (
@@ -52,6 +78,8 @@ module axi_spi #(parameter RX_INDEXED=0) (
       .miso,
       .cs_n
   );
+
+  // update FIFO pointers
   always_ff @(posedge clk) begin
     if (!rst_n) begin
       tx_write_ptr <= 0;
