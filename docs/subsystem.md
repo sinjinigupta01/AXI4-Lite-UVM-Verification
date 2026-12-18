@@ -29,12 +29,22 @@ The test schedules AW and W independently with zero to three cycles of delay, an
 | Read response × stall | 4 / 4 |
 | RW, W1C or rejected write × strobe mask | 48 / 48 |
 | Pending state × reset delay | 16 / 16 |
+| Same-address policy × write order × read stall | 18 / 18 |
+| W1C register × effective clear × hardware set | 8 / 8 |
 
-The 21 concurrent assertions check channel timing, stable responses, legal response codes, address decode and register snapshots. The Python report counts distinct Verilator instrumentation points with at least one hit in the extended register RTL only. The 44 missed toggle directions belong to counter bits 12–31 and the low bit of each response. OKAY and SLVERR both have low bit zero. No exclusions are subtracted. See `build/stress/*.miss` and the per-seed logs.
+The collision cross counts mapped reads accepted on the write commit cycle and sampled through R retirement. The policies are RW, W1C and RO. The W1C cross samples bit 0 of each sticky register when already set, with byte enable applied to the clear request. The assertions check all 32 bits for set priority and effective clear.
+
+Of 32 concurrent assertions, 24 use bus and peripheral pins, including partial write waits and response timing. Eight inspect internal state for counter behavior, masked interrupts and sticky flags. The scoreboard uses only pins.
+
+Seed 101 drives 65,535 completion cycles after reset. Its first two reads sample the counter on the next increment and after it, checking 0xffff and 0x10000. The warmup adds no AXI transactions. Replay with `python3 scripts/stress.py 101` after compilation.
+
+The report counts Verilator points hit at least once in the standalone peripheral RTL. Testbench instrumentation and the optional SPI build are outside this scope. No DUT points are waived. Counter bits 17–31 remain untouched by the short runs. BRESP[0] and RRESP[0] stay zero for both supported codes. These account for all 34 missing directions in `build/stress/toggle.miss`.
+
+Runs of 50 or more distinct seeds require 100,000 checked transfers, all 106 bins, and at least 95% line, 90% branch and 90% toggle coverage. Short replays skip aggregate gates. Every seed must complete 1,024 reads and 1,024 writes with consistent instrumentation. Run `python3 scripts/test_stress.py` for negative report tests.
 
 ## Deliberate fault and repair exercises
 
-Run `python3 scripts/fault_lab.py` and `python3 scripts/fault_lab.py --spi`. Each runner compiles a clean control, changes one expression in a temporary source, checks for an assertion failure, then rebuilds the clean source. A timeout, build failure or unexpected success fails the exercise. The last control must pass. These eight injected bugs are separate from the ten original mutations.
+Run `python3 scripts/fault_lab.py` and `python3 scripts/fault_lab.py --spi`. Each runner compiles a clean control, changes one expression in a temporary source, checks for an assertion failure, then rebuilds the clean source. A timeout, build failure or unexpected success fails the exercise. The last control must pass. These ten injected bugs are separate from the ten original mutations.
 
 | Injected mistake | Observed symptom | Restored behavior |
 | --- | --- | --- |
@@ -42,7 +52,9 @@ Run `python3 scripts/fault_lab.py` and `python3 scripts/fault_lab.py --spi`. Eac
 | Keep BVALID after acceptance | Extra write response | Clear on B handshake |
 | Replace stalled RDATA with live STATUS | Read comparison fails | Latch once at AR acceptance |
 | Preserve AW across reset | Next address unexpectedly blocked | Flush both partial channels |
-| Let W1C override an interrupt set | Sticky register read differs | Apply hardware set last |
+| Let W1C override an interrupt set | Interrupt set assertion fails | Apply hardware set last |
+| Increment counter by two | Counter step assertion fails | Count each completion once |
+| Let W1C override an error set | Error set assertion fails | Apply hardware set last |
 | Pop again on stalled RVALID | Expected 0x49, received 0x00 | Pop only on accepted RX address with data available |
 | Enqueue a fifth byte | FIFO count exceeds four | Reject the write and latch overflow |
 | Invert CPOL | Independent MOSI decoder sees incorrect order | Sample the requested polarity at launch |

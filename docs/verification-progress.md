@@ -50,3 +50,11 @@ Nangate45 typical, 200 MHz, 0.5 ns I/O budget and 0.1 ns uncertainty. Values bel
 | Indexed RX | 4,283 | +3.75 | 0.00 rounded |
 
 The indexed build used 63 µm² more cell area. Compare the two integrated variants only. The standalone design has different ports. For the separate negative timing controls, see the [timing lab](../physical/slack_lab.tcl) and [checker](../physical/check_slack.py). Only the active in-memory uncertainty changes. The checker compares the worst setup and hold values, detects a deliberate violation of each type and compares all reported endpoints after restoring the original budget.
+
+## 4 · Coverage follow-up · 2026-12-18
+
+Replayed main 52b2b71 and the expanded bench with Verilator 5.054. Both checked 51,200 reads, 51,200 writes and 10,134 mapped collisions over seeds 1–49 and 101. The [coverage plan](subsystem.md) grew from 80 to 106 bins, all hit. The bench now has 32 assertions. Four Python report tests passed.
+
+Line and branch remained 18/18 each. The seed 101 carry test raised toggle hits from 1,230 to 1,240 of 1,274 (97.33%). No waivers. Counter bits 17–31 and the constant low response bits remain uncovered. Counter wraparound remains untested.
+
+The extended AXI fault lab detected both new faults (counter stride and error set priority) plus all five existing faults with passing clean controls. The original ten four-register mutations remain in the directed CI job. See the PR checks for the full UVM, integration and formal reruns.
