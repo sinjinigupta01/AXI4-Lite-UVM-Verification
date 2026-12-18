@@ -3,6 +3,7 @@ set -euo pipefail
 mkdir -p build/logs
 verilator --binary --assert --timing --coverage -j 3 --top stress_top \
   rtl/axi_lite_peripheral.sv tb/stress_top.sv
+python3 scripts/test_stress.py
 python3 scripts/stress.py | tee build/logs/stress-summary.log
 # Compare both receiver implementations.
 for i in 0 1; do

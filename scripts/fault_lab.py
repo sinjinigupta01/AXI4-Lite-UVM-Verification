@@ -19,6 +19,9 @@ cases = (
     if spi
     else [
         ("swap_bytes", "strobe_q <= wstrb;", "strobe_q <= {wstrb[3:2],wstrb[0],wstrb[1]};"),
+        ("counter_stride", "performance_counter + 32'd1", "performance_counter + 32'd2"),
+        ("lost_error", "(error_status & ~clear_err) | error_set_i",
+         "(error_status | error_set_i) & ~clear_err"),
         ("duplicate_b", "if (bvalid && bready) bvalid <= 0;", "if (bvalid && bready) bvalid <= 1;"),
         (
             "live_status",
