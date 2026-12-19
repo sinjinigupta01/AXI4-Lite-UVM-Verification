@@ -1,15 +1,18 @@
-// READY may stall indefinitely.
+// Base proof allows indefinite stalls.
 // Prove response production and retention.
 reg past_valid = 0;
-reg pending_a, pending_w;
+reg pending_a, pending_w, pending_r;
 always @(posedge clk) begin
   past_valid <= 1;
   // Start from reset.
   if (!past_valid) assume(!rst_n);
   if (!rst_n) begin
+    pending_r <= 0;
     pending_a <= 0;
     pending_w <= 0;
   end else begin
+    if (arvalid && arready) pending_r <= 1;
+    if (rvalid && rready) pending_r <= 0;
     if (awvalid && awready) pending_a <= 1;
     if (wvalid && wready) pending_w <= 1;
     if (bvalid && bready) begin
@@ -17,6 +20,10 @@ always @(posedge clk) begin
       pending_w <= 0;
     end
     if (past_valid) begin
+      assert(pending_r == rvalid);
+      assert(arready == !pending_r);
+      assert(awready == !pending_a);
+      assert(wready == !pending_w);
       // Track each accepted half.
       assert(pending_a == (have_aw || bvalid));
       assert(pending_w == (have_w || bvalid));
@@ -42,11 +49,17 @@ always @(posedge clk) begin
     if ($past(bvalid && !bready)) assert(bresp == $past(bresp));
     if ($past(awready && awvalid)) assert(have_aw && address_q == $past(awaddr));
     if ($past(wready && wvalid)) assert(have_w && {data_q,strobe_q} == $past({wdata,wstrb}));
+    if ($past(have_aw && !have_w)) assert(have_aw && address_q == $past(address_q));
+    if ($past(have_w && !have_aw)) assert(have_w && {data_q,strobe_q} == $past({data_q,strobe_q}));
     if ($past(commit)) assert(bresp == ($past(address_q == 0 || address_q == 8 ||
       address_q == 12 || address_q == 16 || address_q == 20) ? 0 : 2));
     if ($past(arvalid && arready)) begin
       assert(rresp == ($past(araddr[31:5] == 0 && araddr[1:0] == 0) ? 0 : 2));
       if (rresp == 2) assert(rdata == 0);
+      if ($past(araddr == 8)) assert(rdata == $past(interrupt_status));
+      if ($past(araddr == 12)) assert(rdata == $past(interrupt_enable));
+      if ($past(araddr == 16)) assert(rdata == $past(configuration_o));
+      if ($past(araddr == 20)) assert(rdata == $past(error_status));
       if ($past(araddr == DEVICE_ID)) assert(rdata == 32'h41584901);
       if ($past(araddr == STATUS)) assert(rdata == $past(status_i));
       if ($past(araddr == CONTROL)) assert(rdata == $past(control_o));
@@ -61,13 +74,34 @@ always @(posedge clk) begin
         $past(data_q[8*lane+:8]) : $past(configuration_o[8*lane+:8])));
       assert(interrupt_enable[8*lane+:8] == ($past(commit && address_q==12 && strobe_q[lane]) ?
         $past(data_q[8*lane+:8]) : $past(interrupt_enable[8*lane+:8])));
+      // Decode sticky lanes independently.
+      assert(interrupt_status[8*lane+:8] == ($past(interrupt_set_i[8*lane+:8]) |
+        ($past(interrupt_status[8*lane+:8]) & ($past(have_aw && have_w && address_q==8 && strobe_q[lane]) ?
+          ~$past(data_q[8*lane+:8]) : 8'hff))));
+      assert(error_status[8*lane+:8] == ($past(error_set_i[8*lane+:8]) |
+        ($past(error_status[8*lane+:8]) & ($past(have_aw && have_w && address_q==20 && strobe_q[lane]) ?
+          ~$past(data_q[8*lane+:8]) : 8'hff))));
     end
-    assert(interrupt_status == $past((interrupt_status & ~clear_irq) | interrupt_set_i));
-    assert(error_status == $past((error_status & ~clear_err) | error_set_i));
+`ifndef FAIR
     // Exercise simultaneous response stalls.
-    cover(bvalid && !bready && rvalid && !rready);
+    cover(rst_n && bvalid && !bready && rvalid && !rready);
     cover(commit && arready && arvalid && araddr == address_q && araddr == 0);
-    cover(|(clear_irq & interrupt_set_i));
+    cover(rst_n && |(clear_irq & interrupt_set_i));
     cover(!rst_n && have_w && !have_aw);
+    cover(!rst_n && have_aw && !have_w);
+    cover(!rst_n && bvalid && rvalid);
+    if (rst_n) begin
+      cover(have_aw && !have_w && wvalid && wready);
+      cover(have_w && !have_aw && awvalid && awready);
+      cover(commit && address_q == DEVICE_ID && strobe_q == 15 && data_q == 0);
+      cover(commit && address_q == CONTROL && strobe_q == 5 && data_q == '1 && control_o == 0);
+      cover(commit && |(clear_err & error_set_i));
+      cover(rvalid && rready && rresp == SLVERR && bvalid && bready && bresp == SLVERR);
+    end
+`endif
   end
 end
+
+`ifdef FAIR
+  `include "progress.svh"
+`endif

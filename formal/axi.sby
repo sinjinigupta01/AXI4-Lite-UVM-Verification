@@ -1,21 +1,25 @@
 [tasks]
-prove
-cover
+prove safety induction
+cover safety witness
+progress fair induction
+deadlines fair witness
 
 [options]
-prove: mode prove
+induction: mode prove
 prove: depth 5
-cover: mode cover
-cover: depth 12
+progress: depth 10
+witness: mode cover
+witness: depth 12
 
 [engines]
-prove: smtbmc z3
-cover: smtbmc z3
+smtbmc z3
 
 [script]
-read -formal -sv axi_lite_peripheral.sv
+safety: read -formal -sv axi_lite_peripheral.sv
+fair: read -formal -DFAIR -sv axi_lite_peripheral.sv
 prep -top axi_lite_peripheral
 
 [files]
 rtl/axi_lite_peripheral.sv
 formal/checks.svh
+formal/progress.svh
