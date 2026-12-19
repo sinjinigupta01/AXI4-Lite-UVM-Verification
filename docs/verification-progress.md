@@ -58,3 +58,9 @@ Replayed main 52b2b71 and the expanded bench with Verilator 5.054. Both checked 
 Line and branch remained 18/18 each. The seed 101 carry test raised toggle hits from 1,230 to 1,240 of 1,274 (97.33%). No waivers. Counter bits 17–31 and the constant low response bits remain uncovered. Counter wraparound remains untested.
 
 The extended AXI fault lab detected both new faults (counter stride and error set priority) plus all five existing faults with passing clean controls. The original ten four-register mutations remain in the directed CI job. See the PR checks for the full UVM, integration and formal reruns.
+
+## 5 · Formal progress and routed timing · 2026-12-19
+
+At bb4efc5, [SymbiYosys and Z3](https://github.com/sinjinigupta01/AXI4-Lite-UVM-Verification/actions/runs/50525062734/job/155898733375) passed safety and progress by induction at configured depths 5 and 10. No counterexamples. All 14 covers reached within depth 12. The [assumptions](subsystem.md#formal-and-physical-scope) allow arbitrary stalls for safety. With the partner offered within three cycles and at most two response stalls, retirement takes at most three cycles for reads and seven for writes unless reset intervenes. Both limits were witnessed.
+
+[Standalone OpenROAD](https://github.com/sinjinigupta01/AXI4-Lite-UVM-Verification/actions/runs/50525062786/job/155898733460) finished at 5 ns on Nangate45 typical, area 3,242 µm². Extracted setup and hold slack were +3.56816 ns and +0.00623 ns across 402 reported paths each, zero violations. Separate negative controls gave −0.43184 ns setup and −0.04377 ns hold. Restored slacks matched exactly. See `timing-standalone/timing.json` in the workflow artifacts. The 6.23 ps hold margin is single-corner evidence only. Multi-corner timing and external SPI timing remain open.

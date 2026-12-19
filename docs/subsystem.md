@@ -80,6 +80,22 @@ Each mode aborts one word on reset, verifies an empty RX read, then sends 64 bat
 
 ## Formal and physical scope
 
-The formal harness assumes initial reset and stable master payloads while stalled. It checks bounded response production and preservation until acceptance or reset. It does not assume eventual READY or claim completion against a master that stalls forever. The four cover traces exercise simultaneous stalls, a same-address collision, a concurrent clear/set and reset with only W buffered.
+Run `sby -f formal/axi.sby` from the repository root. The harness targets the standalone eight-register map. It assumes reset on the first edge. AW, W and AR sources keep VALID and payload stable while blocked, except across reset. Reset may recur and cancels all outstanding obligations. Hardware events and byte strobes are unconstrained.
+
+| Task | Z3 mode | Scope |
+| --- | --- | --- |
+| `prove` | k-induction, depth 5 | Safety with unlimited response stalls and no deadline for the second write half |
+| `cover` | Reachability, depth 12 | Split writes in both orders, reset aborts, overlapping stalls, decode, byte lanes and sticky events |
+| `progress` | k-induction, depth 10 | Retirement deadlines with bounded master delays |
+| `deadlines` | Reachability, depth 12 | Handshakes at the last allowed cycle for both responses |
+
+The checker tracks one outstanding read and each accepted write half until response acceptance. It compares that state against READY, buffered halves and response VALID. Stalled payloads must hold. Read snapshots cover all eight mapped words before any simultaneous write. Expected sticky bytes use buffered address, data and strobes independently of the DUT clear signals. Hardware sets take priority.
+
+Only the last two tasks constrain master timing. After accepting a single write half, the master must offer its partner within three subsequent clocks. Each response may be stalled for two clocks before READY is required. Counting the first acceptance as cycle zero, a read must retire by cycle 3. A write can take until cycle 3 for the partner, cycle 4 for commit and cycle 5 for the first B opportunity. Two stalls move retirement to cycle 7. These bounds apply without an intervening reset. The safety tasks retain unlimited stalls.
+
+
+The [December 19 proof run](https://github.com/sinjinigupta01/AXI4-Lite-UVM-Verification/actions/runs/50525062734/job/155898733375) passed both induction tasks with no counterexample. All 12 safety witnesses were reached in steps 3–4. The read and write deadlines were reached at solver steps 5 and 9, including initialization. The workflow archives VCD witnesses under `formal-traces`.
 
 [Route workflow](../.github/workflows/route.yml) uses a pinned ORFS image and Nangate45 typical cells. The 5 ns core clock has 0.1 ns uncertainty and 0.5 ns input/output delays. Integrated results use the same synchronous I/O budget for comparison. External SPI device timing, board delays, multi-corner signoff and measured power remain outside this test. Download each timing artifact and inspect `6_finish.rpt`, the final DEF/GDS and the router log.
+
+To reproduce the standalone build, run the route workflow on the branch and select the `route (standalone)` job. The pinned container runs ORFS `finish` using [config.mk](../physical/config.mk), then reloads the routed database, propagated clock and extracted parasitics in [slack_lab.tcl](../physical/slack_lab.tcl). The `timing-standalone` artifact contains `timing.json` with the worst endpoint and slack for each check. The negative controls increase setup and hold uncertainty separately. Only the clean and restored rows represent the intended constraint budget. Reported path counts reflect one worst path per endpoint.
