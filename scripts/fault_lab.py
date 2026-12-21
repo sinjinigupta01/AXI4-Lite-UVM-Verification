@@ -14,6 +14,7 @@ cases = (
             "(rx_request || (rvalid && araddr==36)) && !rx_empty",
         ),
         ("overwrite_full", "tx_request && !tx_full", "tx_request"),
+        ("ignore_rx_full", " && (rx_count < 3'(DEPTH))", ""),
         ("bad_mode", ".cpol(config_bits[1])", ".cpol(~config_bits[1])"),
     ]
     if spi
