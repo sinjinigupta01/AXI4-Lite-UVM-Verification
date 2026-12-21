@@ -44,7 +44,7 @@ Runs of 50 or more distinct seeds require 100,000 checked transfers, all 106 bin
 
 ## Deliberate fault and repair exercises
 
-Run `python3 scripts/fault_lab.py` and `python3 scripts/fault_lab.py --spi`. Each runner compiles a clean control, changes one expression in a temporary source, checks for an assertion failure, then rebuilds the clean source. A timeout, build failure or unexpected success fails the exercise. The last control must pass. These ten injected bugs are separate from the ten original mutations.
+Run `python3 scripts/fault_lab.py` and `python3 scripts/fault_lab.py --spi`. Each runner compiles a clean control, changes one expression in a temporary source, checks for an assertion failure, then rebuilds the clean source. A timeout, build failure or unexpected success fails the exercise. The last control must pass. These eleven injected bugs are separate from the ten original mutations.
 
 | Injected mistake | Observed symptom | Restored behavior |
 | --- | --- | --- |
@@ -57,6 +57,7 @@ Run `python3 scripts/fault_lab.py` and `python3 scripts/fault_lab.py --spi`. Eac
 | Let W1C override an error set | Error set assertion fails | Apply hardware set last |
 | Pop again on stalled RVALID | Expected 0x49, received 0x00 | Pop only on accepted RX address with data available |
 | Enqueue a fifth byte | FIFO count exceeds four | Reject the write and latch overflow |
+| Ignore RX capacity | Queued TX starts while RX is full | Reserve an RX slot before launch |
 | Invert CPOL | Independent MOSI decoder sees incorrect order | Sample the requested polarity at launch |
 
 ## Register and FIFO contract
@@ -74,9 +75,21 @@ The [eight-register map](extended-registers.md) remains the base. The two FIFOs 
 | 0x20 | TX write only. WSTRB[0] pushes the low byte at commit. Full returns SLVERR. A masked low byte is a no-op. |
 | 0x24 | RX read only. Pop once on AR, return zero and SLVERR if empty. |
 
-TX head → SPI master → MOSI wired to MISO → RX tail. A full RX queue blocks new launches. A separate serial monitor decodes eight bits using the requested CPOL/CPHA, then the bus checker compares every received byte with the known sequence. The loopback is a wire model, not an external slave timing model.
+The [AXI wrapper](../rtl/axi_spi.sv) connects the register bank to the [SPI master at bc6d09c](https://github.com/sinjinigupta01/SPI-Master-RTL-to-STA/tree/bc6d09c7fe748c27dc6fdfca2f2acd2b0d0d981b). A TX commit enqueues one byte. Launch consumes the head and reserves space for the result. Completion writes the received byte, increments WORD_COUNT and raises a sticky event. An RX address handshake removes one byte even when RREADY stays low.
+
+### Direct loopback
+
+The first test connects MOSI to MISO. A full RX queue blocks new launches. A separate serial monitor decodes eight bits using the requested CPOL/CPHA, then the bus checker compares every received byte with the known sequence. The loopback is a wire model, not an external slave timing model.
 
 Each mode aborts one word on reset, verifies an empty RX read, then sends 64 batches of four distinct bytes with stalled B and R responses. Attempting a fifth write before enabling tests overflow. The four aborted words and rejected writes do not enter the 1,024-word total. The two implementations use the same payload formula and sample window. The VCD parser independently counts changes in `master.rx_shift` while `measuring` is high. These are local RTL transitions, not chip power estimates.
+
+### Clocked echo slave
+
+The second test in [spi_loop.sv](../tb/spi_loop.sv) runs after the activity measurement. The slave observes chip select and serial edges on the system clock. It returns 0xA5 first and then the preceding MOSI byte, so a direct wire would fail. It checks idle polarity, 16 edges, eight samples and the expected payload on every frame. The AXI checker separately predicts the eight replies per mode. The eighth transmitted byte is checked on MOSI and has no ninth echo frame.
+
+For each mode, RX fills before four more TX writes alternate AW first and W first. With both FIFOs full, the test checks STATUS, a masked write, a rejected overflow and selective interrupt clearing. It holds off reads for 90 more clocks, verifies no new transfer, then frees one slot. Four reads coincide with completions. Each must return the oldest byte while the incoming byte takes its place. The test checks remaining occupancy, drains in order, then verifies empty read errors and interrupt masking.
+
+Run `bash scripts/subsystem.sh` with the pinned checkout above. Each receiver must produce four `ECHO_PASS` rows with eight frames and four simultaneous completions per row. Replay the isolated reservation fault with `python3 scripts/fault_lab.py --spi`. This synchronous model exercises protocol behavior with the pinned divider. It does not model board delays or metastability.
 
 ## Formal and physical scope
 

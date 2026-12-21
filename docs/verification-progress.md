@@ -64,3 +64,19 @@ The extended AXI fault lab detected both new faults (counter stride and error se
 At bb4efc5, [SymbiYosys and Z3](https://github.com/sinjinigupta01/AXI4-Lite-UVM-Verification/actions/runs/50525062734/job/155898733375) passed safety and progress by induction at configured depths 5 and 10. No counterexamples. All 14 covers reached within depth 12. The [assumptions](subsystem.md#formal-and-physical-scope) allow arbitrary stalls for safety. With the partner offered within three cycles and at most two response stalls, retirement takes at most three cycles for reads and seven for writes unless reset intervenes. Both limits were witnessed.
 
 [Standalone OpenROAD](https://github.com/sinjinigupta01/AXI4-Lite-UVM-Verification/actions/runs/50525062786/job/155898733460) finished at 5 ns on Nangate45 typical, area 3,242 µm². Extracted setup and hold slack were +3.56816 ns and +0.00623 ns across 402 reported paths each, zero violations. Separate negative controls gave −0.43184 ns setup and −0.04377 ns hold. Restored slacks matched exactly. See `timing-standalone/timing.json` in the workflow artifacts. The 6.23 ps hold margin is single-corner evidence only. Multi-corner timing and external SPI timing remain open.
+
+## 6 · SPI integration and final regression · 2026-12-20
+
+[Integration run at d2b823f](https://github.com/sinjinigupta01/AXI4-Lite-UVM-Verification/actions/runs/50723321578/job/156520359023) used the pinned master bc6d09c. Both receiver variants passed all four modes. Each checked 1,024 direct words plus 32 [clocked echo frames](subsystem.md#clocked-echo-slave), including 16 simultaneous RX completions and pops. The new test filled both FIFOs, stalled launches, checked selective IRQ clearing and verified ordered recovery. The SPI fault lab caught 4/4 including bypassed RX capacity. AXI caught 7/7 extended faults and [10/10 original faults](https://github.com/sinjinigupta01/AXI4-Lite-UVM-Verification/actions/runs/50723321681).
+
+The standalone stress run repeated 102,400 transfers, 106/106 bins, 100% line and branch, and 97.33% toggle coverage. Both induction proofs passed and all 14 covers were reached.
+
+[OpenROAD rerun](https://github.com/sinjinigupta01/AXI4-Lite-UVM-Verification/actions/runs/50723321536) on Nangate45 typical at 5 ns, extracted parasitics and zero reported setup or hold violations.
+
+| Design | Area (µm²) | Setup slack (ns) | Hold slack (ns) |
+| --- | ---: | ---: | ---: |
+| Standalone | 3,242 | +3.56816 | +0.00623 |
+| Shift RX | 4,090 | +3.67132 | +0.00291 |
+| Indexed RX | 4,123 | +3.71380 | +0.00342 |
+
+Indexed RX added 33 µm² relative to shift RX in this run. The direct loopback window measured 5,002 versus 32,696 RX register transitions. The echo frames are outside that window. Hold margins are small. Multi-corner signoff, board timing and measured power remain outside this experiment.

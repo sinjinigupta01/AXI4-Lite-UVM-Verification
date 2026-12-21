@@ -7,9 +7,9 @@ The regression runs with Docker, Verilator 5.054, and Accellera UVM 2020.3.1.
 
 ## Extended verification and SPI integration
 
-[Measured results](docs/verification-progress.md) · [Commands, register map and eight reproducible debugging exercises](docs/subsystem.md) · [UVM RAL](docs/ral.md)
+[Measured results](docs/verification-progress.md) · [Commands, register map and fault injection](docs/subsystem.md) · [UVM RAL](docs/ral.md)
 
-The extended SystemVerilog peripheral supports overlapping reads and writes. The stress bench checked 102,400 transactions over 50 seeds. The SPI wrapper adds two four-entry FIFOs and masked interrupts. Each RX variant passed 1,024 loopback words. See the results for formal scope, coverage denominators and physical timing.
+The extended SystemVerilog peripheral supports overlapping reads and writes. The stress bench checked 102,400 transactions over 50 seeds. The SPI wrapper adds two four-entry FIFOs and masked interrupts. Each RX variant passed 1,024 direct loopback words and 32 clocked echo frames across all four SPI modes. The echo test checks that a full RX FIFO blocks launches and that queued words resume in order. See the results for formal scope, coverage denominators and physical timing.
 
 ## Original four-register regression results
 

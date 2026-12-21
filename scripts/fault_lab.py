@@ -93,6 +93,9 @@ with tempfile.TemporaryDirectory() as tmp:
         else:
             if not r.returncode or "Assertion failed" not in r.stdout or "timeout" in r.stdout:
                 sys.exit(f"survivor or unexpected exit: {name} {r.stdout}")
-            print(name, "DETECTED", r.stdout.splitlines()[0], flush=True)
+            failure = next(line for line in r.stdout.splitlines() if "Assertion failed" in line)
+            if name == "ignore_rx_full" and "addr=00000004 expected=00000048" not in failure:
+                sys.exit(f"Unexpected FIFO diagnostic: {failure}")
+            print(name, "DETECTED", failure, flush=True)
 if source.read_text() != baseline:
     sys.exit("source changed during run")
