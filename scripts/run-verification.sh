@@ -4,8 +4,8 @@ cd "$(dirname "$0")/.."
 
 mode=${1:-all}
 case "$mode" in
-  smoke|regression|ral|all) ;;
-  *) printf 'Usage: %s [smoke|regression|ral|all]\n' "$0" >&2; exit 2 ;;
+  smoke|regression|random|ral|all) ;;
+  *) printf 'Usage: %s [smoke|regression|random|ral|all]\n' "$0" >&2; exit 2 ;;
 esac
 
 image=verilator/verilator:v5.054@sha256:da7845c38c2ab84133661a1b1e2d717d028fe0bc629cc06c77bb80571e610448
@@ -22,17 +22,25 @@ fi
 container=(docker run --rm --user "$(id -u):$(id -g)" -v "$PWD:/src" -w /src)
 # Isolate the RAL build.
 if [[ "$mode" == ral ]]; then
+  rm -f build/logs/ral.dat build/logs/ral_counter.dat
   "${container[@]}" -e CCACHE_DIR=/src/build/ccache \
-    "$image" --binary --timing --assert -j "${BUILD_JOBS:-2}" \
+    "$image" --binary --timing --assert --coverage -j "${BUILD_JOBS:-2}" \
     --top-module tb_ral --Mdir build/ral --timescale 1ns/1ps -Wno-fatal \
     +define+UVM_NO_DPI +incdir+build/uvm/src build/uvm/src/uvm_pkg.sv \
     tb/axi_lite_if.sv rtl/axi_lite_peripheral.sv tb/axi_lite_pkg.sv \
     tb/axi_ral_pkg.sv tb/tb_ral.sv 2>&1 | tee build/logs/ral_compile.log
   "${container[@]}" --entrypoint /src/build/ral/Vtb_ral "$image" \
-    +UVM_TESTNAME=axi_ral_test 2>&1 | tee build/logs/ral.log
+    +UVM_TESTNAME=axi_ral_test +verilator+coverage+file+build/logs/ral.dat 2>&1 | tee build/logs/ral.log
   grep -Eq 'UVM_ERROR[[:space:]]*:[[:space:]]*0[[:space:]]*$' build/logs/ral.log
   grep -Eq 'UVM_FATAL[[:space:]]*:[[:space:]]*0[[:space:]]*$' build/logs/ral.log
   grep -Fq '[RAL_PASS]' build/logs/ral.log
+  "${container[@]}" --entrypoint /src/build/ral/Vtb_ral "$image" \
+    +UVM_TESTNAME=axi_counter_rollover_test +verilator+coverage+file+build/logs/ral_counter.dat 2>&1 | tee build/logs/ral_counter.log
+  grep -Eq 'UVM_ERROR[[:space:]]*:[[:space:]]*0[[:space:]]*$' build/logs/ral_counter.log
+  grep -Eq 'UVM_FATAL[[:space:]]*:[[:space:]]*0[[:space:]]*$' build/logs/ral_counter.log
+  grep -Fq '[COUNTER_PASS] rise=ffffffff fall=ffffffff steps=34' build/logs/ral_counter.log
+  test -s build/logs/ral.dat
+  test -s build/logs/ral_counter.dat
   exit 0
 fi
 
@@ -56,12 +64,19 @@ run_test() {
   test -s "${prefix}.dat"
 }
 
-if [[ "$mode" != regression ]]; then
+if [[ "$mode" == smoke || "$mode" == all ]]; then
   run_test axi_smoke_test 1
 fi
-if [[ "$mode" != smoke ]]; then
+if [[ "$mode" == regression || "$mode" == all ]]; then
   for seed in 1 17 101; do
     run_test axi_regression_test "$seed"
   done
 fi
 
+
+if [[ "$mode" == random || "$mode" == all ]]; then
+  for seed in 1 17 101; do
+    run_test axi_random_regression_test "$seed"
+    grep -Fq '[RANDOM_PASS]' "build/logs/axi_random_regression_test_${seed}.log"
+  done
+fi
