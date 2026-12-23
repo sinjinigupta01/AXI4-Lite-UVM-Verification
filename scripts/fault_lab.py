@@ -14,11 +14,15 @@ cases = (
             "(rx_request || (rvalid && araddr==36)) && !rx_empty",
         ),
         ("overwrite_full", "tx_request && !tx_full", "tx_request"),
+        ("ignore_rx_full", " && (rx_count < 3'(DEPTH))", ""),
         ("bad_mode", ".cpol(config_bits[1])", ".cpol(~config_bits[1])"),
     ]
     if spi
     else [
         ("swap_bytes", "strobe_q <= wstrb;", "strobe_q <= {wstrb[3:2],wstrb[0],wstrb[1]};"),
+        ("counter_stride", "performance_counter + 32'd1", "performance_counter + 32'd2"),
+        ("lost_error", "(error_status & ~clear_err) | error_set_i",
+         "(error_status | error_set_i) & ~clear_err"),
         ("duplicate_b", "if (bvalid && bready) bvalid <= 0;", "if (bvalid && bready) bvalid <= 1;"),
         (
             "live_status",
@@ -89,6 +93,9 @@ with tempfile.TemporaryDirectory() as tmp:
         else:
             if not r.returncode or "Assertion failed" not in r.stdout or "timeout" in r.stdout:
                 sys.exit(f"survivor or unexpected exit: {name} {r.stdout}")
-            print(name, "DETECTED", r.stdout.splitlines()[0], flush=True)
+            failure = next(line for line in r.stdout.splitlines() if "Assertion failed" in line)
+            if name == "ignore_rx_full" and "addr=00000004 expected=00000048" not in failure:
+                sys.exit(f"Unexpected FIFO diagnostic: {failure}")
+            print(name, "DETECTED", failure, flush=True)
 if source.read_text() != baseline:
     sys.exit("source changed during run")

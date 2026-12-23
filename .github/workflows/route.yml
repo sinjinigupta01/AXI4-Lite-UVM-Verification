@@ -53,6 +53,7 @@ jobs:
           path: |
             build/pd/*.rpt
             build/pd/slack.txt
+            build/pd/timing.json
             build/pd/image.txt
             build/pd/route.log
             build/pd/reports

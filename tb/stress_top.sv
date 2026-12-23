@@ -17,7 +17,18 @@ interface stress_if (
   bit [3:0] read_bins;
   bit [47:0] mask_bins;
   bit [15:0] reset_bins;
-  int policy;
+  bit [17:0] collision_bins;
+  bit [7:0] w1c_bins;
+  bit collision_pending;
+  int collision_index;
+
+  function automatic int policy(input int addr);
+    case (addr)
+      0, 12, 16: return 0;
+      8, 20: return 1;
+      default: return 2;
+    endcase
+  endfunction
 
   responses_reset:
     assert property (@(posedge clk) !rst_n |=> !rvalid && !bvalid);
@@ -45,6 +56,15 @@ interface stress_if (
     assert property (@(posedge clk) disable iff (!rst_n) wvalid && wready |=> !wready);
   wait_for_commit:
     assert property (@(posedge clk) disable iff (!rst_n) awvalid && awready && wvalid && wready |=> !bvalid);
+  wait_for_data:
+    assert property (@(posedge clk) disable iff (!rst_n)
+      !bvalid && !awready && wready && !wvalid |=> !bvalid && !awready && wready);
+  wait_for_address:
+    assert property (@(posedge clk) disable iff (!rst_n)
+      !bvalid && !wready && awready && !awvalid |=> !bvalid && !wready && awready);
+  paired_response_due:
+    assert property (@(posedge clk) disable iff (!rst_n)
+      !bvalid && !awready && !wready |=> bvalid);
   legal_bresp:
     assert property (@(posedge clk) disable iff (!rst_n) bvalid |-> bresp inside {0, 2});
   legal_rresp:
@@ -88,6 +108,7 @@ interface stress_if (
     // Sample READY after signals settle.
     @(posedge clk);
     if (!rst_n) begin
+      collision_pending = 0;
       have_address = 0;
       have_data = 0;
       expect_b = 0;
@@ -103,6 +124,7 @@ interface stress_if (
           $fatal(1, "READ %0t", $time);
         if (rready) begin
           reads++;
+          if (collision_pending) collision_bins[collision_index + read_stalled] = 1;
           read_bins[2*read_error+read_stalled] = 1;
           expect_r = 0;
         end else read_stalled = 1;
@@ -126,7 +148,11 @@ interface stress_if (
         read_stalled = 0;
         read_error = (araddr >= 32 || araddr[1:0] != 0);
         expected_read = read_error ? 0 : (araddr == 4 ? status : model[araddr[4:2]]);
-        if (have_address && have_data && write_addr == araddr && !read_error) collisions++;
+        collision_pending = have_address && have_data && write_addr == araddr && !read_error;
+        if (collision_pending) begin
+          collisions++;
+          collision_index = 6*policy(write_addr) + 2*write_order;
+        end
       end
       if (have_address && have_data) begin
         have_address = 0;
@@ -137,7 +163,14 @@ interface stress_if (
         slot = write_addr >> 2;
         case (write_addr)
           0, 12, 16: model[slot] = (model[slot] & ~byte_mask) | (write_data & byte_mask);
-          8, 20: model[slot] &= ~(write_data & byte_mask);
+          8, 20: begin
+            bit clear_bit, set_bit;
+            clear_bit = write_data[0] && byte_mask[0];
+            set_bit = (slot == 2) ? events[0] : errors[0];
+            if (model[slot][0])
+              w1c_bins[4*(slot == 5) + 2*clear_bit + set_bit] = 1;
+            model[slot] &= ~(write_data & byte_mask);
+          end
           default: write_error = 1;
         endcase
       end
@@ -206,7 +239,12 @@ interface stress_if (
         reset_bins[4*reset_case+delay] = 1;
         reset_bus();
       end
-    repeat (1024) begin
+    // Cross the 16-bit carry.
+    if (seed == 101) begin
+      done = 1;
+      repeat (65535) tick();
+    end
+    for (int pair = 0; pair < 1024; pair++) begin
       awaddr = random_address();
       araddr = random_address();
       wdata = $urandom;
@@ -217,6 +255,10 @@ interface stress_if (
       if ($urandom_range(3) == 0) begin
         araddr   = awaddr;
         ar_delay = (aw_delay > w_delay ? aw_delay : w_delay) + 1;
+      end
+      if (seed == 101 && pair < 2) begin
+        araddr = 24;
+        ar_delay = 0;
       end
       cycle = 0;
       do begin
@@ -229,17 +271,13 @@ interface stress_if (
         errors = $urandom;
         status = $urandom;
         done = 1'($urandom);
+        if (seed == 101 && pair < 2) done = (pair == 0 && cycle == 0);
         tick();
         cycle++;
         if (cycle > 100) $fatal(1, "timeout");
       end while (cycle <= aw_delay || cycle <= w_delay || cycle <= ar_delay || have_address ||
                  have_data || expect_b || expect_r);
-      case (awaddr)
-        0,12,16: policy = 0;  // Read/write
-        8,20: policy = 1;     // Write one to clear
-        default: policy = 2;  // Rejected
-      endcase
-      mask_bins[16*policy+int'(wstrb)] = 1;
+      mask_bins[16*policy(awaddr)+int'(wstrb)] = 1;
     end
     awvalid = 0;
     wvalid  = 0;
@@ -252,8 +290,8 @@ interface stress_if (
       $fatal(1, "Pending at drain: AW=%b W=%b B=%b R=%b", have_address, have_data, expect_b, expect_r);
     reset_bus();
     tick();
-    $display("STRESS_PASS %0d %0d %0d %0d %h %h %h %h", seed, reads, writes, collisions, write_bins,
-             read_bins, mask_bins, reset_bins);
+    $display("STRESS_PASS %0d %0d %0d %0d %h %h %h %h %h %h", seed, reads, writes, collisions, write_bins,
+             read_bins, mask_bins, reset_bins, collision_bins, w1c_bins);
   endtask
 endinterface
 
@@ -289,6 +327,32 @@ module stress_top;
       .rresp(s.rresp),
       .rdata(s.rdata)
   );
+  // White-box assertions only.
+  counter_step:
+    assert property (@(posedge clk) disable iff (!s.rst_n)
+      s.done |=> dut.performance_counter == $past(dut.performance_counter) + 1);
+  counter_hold:
+    assert property (@(posedge clk) disable iff (!s.rst_n)
+      !s.done |=> $stable(dut.performance_counter));
+  masked_irq:
+    assert property (@(posedge clk) disable iff (!s.rst_n)
+      s.irq == (|(dut.interrupt_status & dut.interrupt_enable)));
+  set_interrupt:
+    assert property (@(posedge clk) disable iff (!s.rst_n)
+      (|s.events) |=> (dut.interrupt_status & $past(s.events)) == $past(s.events));
+  set_error:
+    assert property (@(posedge clk) disable iff (!s.rst_n)
+      (|s.errors) |=> (dut.error_status & $past(s.errors)) == $past(s.errors));
+  clear_interrupt:
+    assert property (@(posedge clk) disable iff (!s.rst_n)
+      (|dut.clear_irq) |=> (dut.interrupt_status & $past(dut.clear_irq & ~s.events)) == 0);
+  clear_error:
+    assert property (@(posedge clk) disable iff (!s.rst_n)
+      (|dut.clear_err) |=> (dut.error_status & $past(dut.clear_err & ~s.errors)) == 0);
+  snapshot_counter:
+    assert property (@(posedge clk) disable iff (!s.rst_n)
+      s.arvalid && s.arready && s.araddr == 24 |=> s.rdata == $past(dut.performance_counter));
+
 `ifdef WITH_UVM
   import uvm_pkg::*;
   `include "uvm_macros.svh"

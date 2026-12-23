@@ -16,7 +16,7 @@ module spi_loop #(
   logic [3:0] wstrb;
   wire awready, wready, arready, bvalid, rvalid, irq_o, sclk, mosi, cs_n;
   wire [1:0] bresp, rresp;
-  wire miso = mosi;
+  localparam int STATUS = 'h04;
   axi_spi #(.RX_INDEXED(RX_INDEXED)) dut (.*);
   logic [7:0] previous_rx;
   bit measuring;
@@ -25,6 +25,50 @@ module spi_loop #(
   int edge_bits;
   logic [7:0] decoded_byte;
   logic [1:0] expected_mode;
+  // Observe settled serial pins.
+  bit echo_active, slave_miso, last_cs, last_sclk;
+  logic [7:0] reply, captured;
+  int frames, samples, edges, coincident;
+  wire miso = echo_active ? slave_miso : mosi;
+
+  function automatic int payload(input int index);
+    return (index * 37 + int'(expected_mode) * 11 + 3) & 255;
+  endfunction
+
+  // Return the preceding word.
+  always @(posedge clk) begin
+    if (!rst_n) begin
+      reply = 8'ha5;
+      slave_miso = 0;
+      samples = 0;
+      edges = 0;
+      frames = 0;
+      coincident = 0;
+    end else if (echo_active) begin
+      if (dut.done && dut.pop) coincident++;
+      if (last_cs && !cs_n) begin
+        if (sclk != expected_mode[1]) $fatal(1, "idle polarity");
+        samples = 0;
+        edges = 0;
+        if (!expected_mode[0]) slave_miso = reply[7];
+      end
+      if (!cs_n && sclk != last_sclk) begin
+        edges++;
+        if ((sclk ^ expected_mode[1]) != expected_mode[0]) begin
+          captured = {captured[6:0], mosi};
+          samples++;
+        end else if (samples < 8) slave_miso = reply[7-samples];
+      end
+      if (!last_cs && cs_n) begin
+        if (edges != 16 || samples != 8 || captured !== 8'(payload(frames)))
+          $fatal(1, "slave frame %0d edges=%0d data=%h", frames, edges, captured);
+        reply = captured;
+        frames++;
+      end
+    end
+    last_cs = cs_n;
+    last_sclk = sclk;
+  end
   always @(sclk)
     if (!cs_n && rst_n && measuring) begin
       if ((sclk ^ expected_mode[1]) != expected_mode[0]) begin
@@ -52,14 +96,24 @@ module spi_loop #(
     repeat (4) @(negedge clk);
   endtask
   task automatic write_reg(input int addr, value, input bit expect_error = 0,
-                           input logic [3:0] mask = 15);
+                           input logic [3:0] mask = 15, input int first = 0);
     awaddr  = addr;
     wdata   = value;
     wstrb   = mask;
-    awvalid = 1;
-    wvalid  = 1;
+    awvalid = (first != 2);
+    wvalid  = (first != 1);
     @(posedge clk);
     if (!awready || !wready) $fatal(1, "AW/W");
+    if (first != 0) begin
+      @(negedge clk);
+      awvalid = 0;
+      wvalid = 0;
+      repeat (2) @(negedge clk);
+      awvalid = (first == 2);
+      wvalid = (first == 1);
+      @(posedge clk);
+      if (bvalid || awready != awvalid || wready != wvalid) $fatal(1, "split write");
+    end
     @(negedge clk);
     awvalid = 0;
     wvalid  = 0;
@@ -86,6 +140,63 @@ module spi_loop #(
     rready = 1;
     @(negedge clk);
     rready = 0;
+  endtask
+  task automatic check_boundary(input int mode);
+    reset_bus();
+    expected_mode = mode[1:0];
+    echo_active = 1;
+    write_reg(CONFIGURATION, mode);
+    write_reg(IRQ_ENABLE, 2);
+    for (int i = 0; i < 4; i++) write_reg(TX_DATA, payload(i));
+    write_reg(CONTROL, 1);
+    wait (frames == 4);
+    repeat (8) @(negedge clk);
+    check_read(STATUS, 'h40);
+    check_read(IRQ_STATUS, 1);
+    if (irq_o) $fatal(1, "masked completion");
+
+    // Fill both queues.
+    for (int i = 4; i < 8; i++) write_reg(TX_DATA, payload(i), 0, 1, i[0] ? 1 : 2);
+    check_read(STATUS, 'h48);
+    write_reg(TX_DATA, 0, 0, 14);
+    write_reg(TX_DATA, 0, 1);
+    if (!irq_o) $fatal(1, "overflow IRQ");
+    check_read(IRQ_STATUS, 3);
+    write_reg(IRQ_STATUS, 2);
+    if (irq_o) $fatal(1, "IRQ mask");
+    check_read(ERROR_STATUS, 1);
+    write_reg(ERROR_STATUS, 1);
+    repeat (90) begin
+      @(negedge clk);
+      if (!cs_n || frames != 4) $fatal(1, "full RX launched");
+    end
+    check_read(STATUS, 'h48);
+    check_read(WORD_COUNT, 4);
+
+    // Free one slot.
+    check_read(RX_DATA, 'ha5);
+    for (int i = 0; i < 4; i++) begin
+      @(posedge cs_n);
+      @(negedge clk);
+      // Pop during completion.
+      check_read(RX_DATA, payload(i));
+    end
+    repeat (8) @(negedge clk);
+    if (coincident != 4 || frames != 8) $fatal(1, "missing FIFO collisions");
+    check_read(STATUS, 'h30);
+    for (int i = 4; i < 7; i++) check_read(RX_DATA, payload(i));
+    check_read(STATUS, 1);
+    check_read(WORD_COUNT, 8);
+    check_read(RX_DATA, 0, 1);
+    check_read(ERROR_STATUS, 2);
+    check_read(IRQ_STATUS, 5);
+    write_reg(IRQ_ENABLE, 4);
+    if (!irq_o) $fatal(1, "underflow IRQ");
+    write_reg(IRQ_STATUS, 4);
+    if (irq_o) $fatal(1, "underflow clear");
+    check_read(IRQ_STATUS, 1);
+    echo_active = 0;
+    $display("ECHO_PASS mode=%0d frames=%0d simultaneous=%0d", mode, frames, coincident);
   endtask
   initial begin
     if ($test$plusargs("trace")) begin
@@ -137,6 +248,7 @@ module spi_loop #(
       if (serial_words != checked_words) $fatal(1, "serial count");
       $display("MODE_PASS mode=%0d checked=256", mode);
     end
+    for (int mode = 0; mode < 4; mode++) check_boundary(mode);
     $display("SPI_PASS indexed=%0d words=%0d flips=%0d", RX_INDEXED, checked_words, flips);
     $finish;
   end
