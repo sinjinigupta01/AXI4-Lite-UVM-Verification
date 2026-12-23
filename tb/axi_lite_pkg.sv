@@ -6,14 +6,33 @@ package axi_lite_pkg;
 
   class axi_item extends uvm_sequence_item;
     `uvm_object_utils(axi_item)
-    bit write;
-    bit [31:0] addr, data;
-    bit [3:0] strb;
+    rand bit write;
+    rand bit [31:0] addr, data;
+    rand bit [3:0] strb;
     bit [1:0] resp;
-    write_order_t order;
-    bit stalled;
+    rand write_order_t order;
+    rand bit stalled;
 
     function new(string name = "axi_item");
+      super.new(name);
+    endfunction
+  endclass
+
+
+  class axi_random_item extends axi_item;
+    `uvm_object_utils(axi_random_item)
+
+    // Mix valid and invalid addresses.
+    constraint address_mix {
+      addr dist {32'h0 := 4, 32'h4 := 4, 32'h8 := 4, 32'hc := 4,
+                 [32'h1:32'h3] :/ 4, [32'h10:32'h3f] :/ 4};
+    }
+    constraint write_request { write == 1; }
+    constraint strobe_mix {
+      strb dist {4'h0 := 2, 4'hf := 2, [4'h1:4'he] :/ 12};
+    }
+
+    function new(string name = "axi_random_item");
       super.new(name);
     endfunction
   endclass
@@ -395,6 +414,31 @@ package axi_lite_pkg;
     endtask
   endclass
 
+
+  class axi_random_sequence extends axi_sequence;
+    `uvm_object_utils(axi_random_sequence)
+
+    function new(string name = "axi_random_sequence");
+      super.new(name);
+    endfunction
+
+    task body();
+      // Retain directed coverage anchors.
+      super.body();
+      for (int i = 0; i < 128; i++) begin
+        axi_random_item item = axi_random_item::type_id::create("random_access");
+        start_item(item);
+        if (!item.randomize())
+          `uvm_fatal("RANDOMIZE", "AXI request constraints failed")
+        finish_item(item);
+        expected_writes++;
+        // Read each observed address.
+        access_register(0, item.addr, 0, 0, SAME_CYCLE, !item.stalled);
+      end
+      `uvm_info("RANDOM_PASS", "128 randomized write/read pairs completed", UVM_LOW)
+    endtask
+  endclass
+
   class axi_smoke_test extends uvm_test;
     `uvm_component_utils(axi_smoke_test)
     axi_env env;
@@ -432,6 +476,20 @@ package axi_lite_pkg;
     function new(string name, uvm_component parent);
       super.new(name, parent);
       extended_test = 1;
+    endfunction
+  endclass
+
+  class axi_random_regression_test extends axi_regression_test;
+    `uvm_component_utils(axi_random_regression_test)
+
+    function new(string name, uvm_component parent);
+      super.new(name, parent);
+    endfunction
+
+    function void build_phase(uvm_phase phase);
+      super.build_phase(phase);
+      // Replace stimulus through factory.
+      axi_sequence::type_id::set_type_override(axi_random_sequence::get_type());
     endfunction
   endclass
 endpackage
