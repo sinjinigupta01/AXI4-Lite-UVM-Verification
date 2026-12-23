@@ -26,6 +26,13 @@ All defined read and write functional coverage bins were hit in each regression.
 
 See [PR #1 validation](https://github.com/sinjinigupta01/AXI4-Lite-UVM-Verification/pull/1) and the [CI workflow history](https://github.com/sinjinigupta01/AXI4-Lite-UVM-Verification/actions/workflows/verification.yml).
 
+## Additional UVM tests
+
+- `axi_random_regression_test` uses a factory sequence override and constrained-random AXI items, with directed coverage anchors plus 128 randomized write/read pairs per seed.
+- `axi_counter_rollover_test` uses RAL backdoor initialization, frontdoor reads and hardware completion pulses to exercise all 32 counter bits in both directions. See [scope and checks](docs/ral.md#counter-coverage-regression). 
+
+These tests have separate pass markers and do not change the reported standalone stress coverage denominator.
+
 ## Register map
 
 | Byte address | Register | Access | Reset |
@@ -49,7 +56,9 @@ With Git, Bash, and Docker on Linux, macOS, or WSL, run:
 ```sh
 scripts/run-verification.sh smoke       # reset read, full-word write, readback
 scripts/run-verification.sh regression  # extended test at seeds 1, 17, and 101
-scripts/run-verification.sh             # smoke and regression
+scripts/run-verification.sh random      # constrained-random transaction pairs
+scripts/run-verification.sh ral         # RAL and counter rollover
+scripts/run-verification.sh             # smoke, regression and random
 ```
 
 Compilation and test logs and per-run Verilator coverage databases are saved in
