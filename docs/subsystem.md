@@ -112,3 +112,21 @@ The [December 19 proof run](https://github.com/sinjinigupta01/AXI4-Lite-UVM-Veri
 [Route workflow](../.github/workflows/route.yml) uses a pinned ORFS image and Nangate45 typical cells. The 5 ns core clock has 0.1 ns uncertainty and 0.5 ns input/output delays. Integrated results use the same synchronous I/O budget for comparison. External SPI device timing, board delays, multi-corner signoff and measured power remain outside this test. Download each timing artifact and inspect `6_finish.rpt`, the final DEF/GDS and the router log.
 
 To reproduce the standalone build, run the route workflow on the branch and select the `route (standalone)` job. The pinned container runs ORFS `finish` using [config.mk](../physical/config.mk), then reloads the routed database, propagated clock and extracted parasitics in [slack_lab.tcl](../physical/slack_lab.tcl). The `timing-standalone` artifact contains `timing.json` with the worst endpoint and slack for each check. The negative controls increase setup and hold uncertainty separately. Only the clean and restored rows represent the intended constraint budget. Reported path counts reflect one worst path per endpoint.
+
+## Additional transaction-level UVM regression
+
+Run `scripts/run-verification.sh random` for three deterministic Verilator seeds.
+The factory overrides the original sequence with a derived constrained-random
+sequence. It retains directed coverage anchors and adds 128 randomized write/read
+pairs per seed through the existing UVM driver, monitor, scoreboard and coverage
+subscriber. The constraints mix mapped, misaligned and unmapped addresses and
+byte masks, with randomized write order and response stalls. The checker still
+observes actual transactions, rather than sampling requested stimulus.
+The scoreboard also matches immutable driver-intent snapshots against the passive
+monitor, including address, write payload, byte strobes, channel order and response
+stall. A fault test flips one WDATA bit after publishing intent, and the runner requires
+the precise checker error rather than treating a random failure as success. Each
+positive extended UVM run must hit 40 explicit functional targets. The runner saves
+seeded request logs, verifies an exact replay and checks that different seeds produce
+distinct randomized traffic. The original agent remains serialized; the separate
+stress runner covers concurrent pins and reset-aborted transactions.

@@ -15,7 +15,7 @@ jobs:
     timeout-minutes: 25
     steps:
       - uses: actions/checkout@v5
-      - name: Compile and run smoke and regression tests
+      - name: Compile and run directed and random UVM regressions
         run: scripts/run-verification.sh
       - name: Upload simulation logs and coverage databases
         if: always()
@@ -29,11 +29,13 @@ jobs:
     timeout-minutes: 25
     steps:
       - uses: actions/checkout@v5
-      - name: Check extended UVM register model
+      - name: Check UVM register model and counter rollover
         run: scripts/run-verification.sh ral
       - name: Upload register model logs
         if: always()
         uses: actions/upload-artifact@v6
         with:
           name: axi-ral
-          path: build/logs/ral*.log
+          path: |
+            build/logs/ral*.log
+            build/logs/ral*.dat

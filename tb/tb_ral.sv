@@ -35,9 +35,15 @@ module tb_ral;
   // Next write replaces deposit.
   always @(negedge clk) begin
     if (hw.deposit) begin
-      force dut.control_o = hw.deposit_data;
-      #1ns;
-      release dut.control_o;
+      if (hw.deposit_counter) begin
+        force dut.performance_counter = hw.deposit_data;
+        #1ns;
+        release dut.performance_counter;
+      end else begin
+        force dut.control_o = hw.deposit_data;
+        #1ns;
+        release dut.control_o;
+      end
     end
   end
 

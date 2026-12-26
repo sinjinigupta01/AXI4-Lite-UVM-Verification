@@ -1,7 +1,7 @@
 // DPI-free register access.
 interface ral_hw_if(input logic clk);
   bit [31:0] status, irq_set, err_set, deposit_data;
-  bit done, deposit;
+  bit done, deposit, deposit_counter;
   wire [31:0] sampled [8];
   wire irq;
 endinterface
@@ -35,11 +35,12 @@ package axi_ral_pkg;
 
     virtual task write(uvm_reg_item rw);
       do_pre_write(rw);
-      // Deposit only into idle CONTROL.
-      if (id != CONTROL) rw.set_status(UVM_NOT_OK);
+      // Deposit only while quiescent.
+      if (!(id inside {CONTROL, PERFORMANCE_COUNTER})) rw.set_status(UVM_NOT_OK);
       else begin
         @(posedge hw.clk);
         hw.deposit_data = 32'(rw.get_value(0));
+        hw.deposit_counter = (id == PERFORMANCE_COUNTER);
         hw.deposit = 1;
         @(negedge hw.clk);
         @(posedge hw.clk);
@@ -319,6 +320,102 @@ package axi_ral_pkg;
         `uvm_fatal("COUNTS","no predictions or incomplete bit bash")
       `uvm_info("RAL_PASS",$sformatf("predictions=%0d rejected=%0d comparisons=%0d bits=%0d",
                   predictor.accepted,predictor.rejected,comparisons,bits_tested),UVM_LOW)
+      phase.drop_objection(this);
+    endtask
+  endclass
+
+  class axi_counter_rollover_test extends axi_ral_test;
+    `uvm_component_utils(axi_counter_rollover_test)
+
+    bit [31:0] rising_bits, falling_bits;
+    int unsigned steps;
+
+    covergroup counter_cg with function sample(int unsigned bit_index, bit direction);
+      index_cp: coverpoint bit_index { bins bit_index_bins[] = {[0:31]}; }
+      direction_cp: coverpoint direction;
+      bit_by_direction: cross index_cp, direction_cp;
+    endgroup
+
+    function new(string name, uvm_component parent);
+      super.new(name, parent);
+      counter_cg = new();
+    endfunction
+
+    task check_increment(bit [31:0] start_value);
+      uvm_status_e status;
+      int unsigned accepted_before;
+      bit [31:0] prior_value, next_value;
+      accepted_before = predictor.accepted;
+
+      // Seed state without bus writes.
+      model.words[PERFORMANCE_COUNTER].poke(status, uvm_reg_data_t'(start_value));
+      if (status != UVM_IS_OK || predictor.accepted != accepted_before)
+        `uvm_fatal("COUNTER_POKE", "Counter initialization failed")
+      check_word(PERFORMANCE_COUNTER, start_value);
+
+      // Confirm the idle counter holds.
+      repeat (2) @(negedge bus.clk);
+      check_word(PERFORMANCE_COUNTER, start_value);
+      prior_value = hw.sampled[PERFORMANCE_COUNTER];
+
+      // Advance through normal hardware.
+      @(negedge bus.clk);
+      hw.done = 1;
+      @(negedge bus.clk);
+      hw.done = 0;
+      next_value = hw.sampled[PERFORMANCE_COUNTER];
+      check_word(PERFORMANCE_COUNTER, start_value + 32'd1);
+
+      // Ignore transitions during deposit.
+      for (int bit_index = 0; bit_index < 32; bit_index++) begin
+        if (prior_value[bit_index] != next_value[bit_index]) begin
+          counter_cg.sample(bit_index, next_value[bit_index]);
+          if (next_value[bit_index]) rising_bits[bit_index] = 1;
+          else falling_bits[bit_index] = 1;
+        end
+      end
+      steps++;
+    endtask
+
+    task check_counter_ro();
+      strobe_sequence seq = new();
+      int unsigned rejected_before = predictor.rejected;
+      seq.adapter = adapter;
+      seq.op.kind = UVM_WRITE;
+      seq.op.addr = 24;
+      seq.op.n_bits = 32;
+      seq.op.byte_en = '1;
+      seq.op.data = '1;
+      seq.start(agent.sequencer);
+      if (seq.op.status != UVM_NOT_OK || predictor.rejected != rejected_before + 1)
+        `uvm_fatal("COUNTER_RO", "Counter write must return SLVERR")
+      check_word(PERFORMANCE_COUNTER, 0);
+    endtask
+
+    task run_phase(uvm_phase phase);
+      phase.raise_objection(this);
+      repeat (3) @(negedge bus.clk);
+      bus.rst_n = 1;
+      check_reset();
+
+      // Carry into each counter bit.
+      for (int b = 0; b < 32; b++)
+        check_increment((32'd1 << b) - 32'd1);
+      check_increment(32'hffff_ffff);
+      check_counter_ro();
+
+      // Check reset from nonzero state.
+      check_increment(32'h7fff_ffff);
+      @(negedge bus.clk);
+      bus.rst_n = 0;
+      repeat (2) @(negedge bus.clk);
+      bus.rst_n = 1;
+      check_reset();
+      if (rising_bits != '1 || falling_bits != '1 || steps != 34)
+        `uvm_fatal("COUNTER_COVERAGE", $sformatf("rise=%h fall=%h steps=%0d",
+                    rising_bits, falling_bits, steps))
+      `uvm_info("COUNTER_PASS", $sformatf("rise=%h fall=%h steps=%0d coverage=%.1f%%",
+                rising_bits, falling_bits, steps, counter_cg.get_inst_coverage()), UVM_LOW)
       phase.drop_objection(this);
     endtask
   endclass
