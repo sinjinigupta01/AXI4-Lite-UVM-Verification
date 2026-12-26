@@ -122,5 +122,11 @@ pairs per seed through the existing UVM driver, monitor, scoreboard and coverage
 subscriber. The constraints mix mapped, misaligned and unmapped addresses and
 byte masks, with randomized write order and response stalls. The checker still
 observes actual transactions, rather than sampling requested stimulus.
-The original agent remains serialized; the separate stress runner covers concurrent
-pins and reset-aborted transactions.
+The scoreboard also matches immutable driver-intent snapshots against the passive
+monitor, including address, write payload, byte strobes, channel order and response
+stall. A fault test flips one WDATA bit after publishing intent, and the runner requires
+the precise checker error rather than treating a random failure as success. Each
+positive extended UVM run must hit 40 explicit functional targets. The runner saves
+seeded request logs, verifies an exact replay and checks that different seeds produce
+distinct randomized traffic. The original agent remains serialized; the separate
+stress runner covers concurrent pins and reset-aborted transactions.

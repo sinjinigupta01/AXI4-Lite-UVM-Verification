@@ -1,7 +1,7 @@
 # AXI4-Lite UVM Verification
 
 A SystemVerilog AXI4-Lite register peripheral and a self-checking UVM testbench.
-The regression runs with Docker, Verilator 5.054, and Accellera UVM 2020.3.1.
+The regression runs with Docker, Verilator 5.054, Accellera UVM 2020.3.1 and Z3 for constrained randomization.
 
 [![AXI4-Lite UVM verification](https://github.com/sinjinigupta01/AXI4-Lite-UVM-Verification/actions/workflows/verification.yml/badge.svg?branch=main)](https://github.com/sinjinigupta01/AXI4-Lite-UVM-Verification/actions/workflows/verification.yml)
 
@@ -31,7 +31,9 @@ See [PR #1 validation](https://github.com/sinjinigupta01/AXI4-Lite-UVM-Verificat
 - `axi_random_regression_test` uses a factory sequence override and constrained-random AXI items, with directed coverage anchors plus 128 randomized write/read pairs per seed.
 - `axi_counter_rollover_test` uses RAL backdoor initialization, frontdoor reads and hardware completion pulses to exercise all 32 counter bits in both directions. See [scope and checks](docs/ral.md#counter-coverage-regression). 
 
-These tests have separate pass markers and do not change the reported standalone stress coverage denominator.
+The driver publishes a request snapshot before driving the pins. The passive monitor publishes completed bus transactions. The scoreboard independently checks intent, actual response and register contents, and rejects unmatched requests. A negative test flips a real WDATA bit and requires exactly one `AXI_INTENT` error, with no other UVM errors or fatals.
+
+The UVM runner requires all 40 explicit functional targets (4 read crosses, 12 write crosses, 16 strobe masks, 4 registers and 4 invalid-address targets). It saves numbered request traces, compares the first seed byte-for-byte against a replay, and verifies that other seeds generate different random request streams. The negative control is isolated from passing tests. These tests do not change the standalone stress coverage denominator.
 
 ## Register map
 
@@ -57,13 +59,15 @@ With Git, Bash, and Docker on Linux, macOS, or WSL, run:
 scripts/run-verification.sh smoke       # reset read, full-word write, readback
 scripts/run-verification.sh regression  # extended test at seeds 1, 17, and 101
 scripts/run-verification.sh random      # constrained-random transaction pairs
+scripts/run-verification.sh random 17   # replay a specific seed
+scripts/run-verification.sh negative    # detect a corrupted bus write
 scripts/run-verification.sh ral         # RAL and counter rollover
-scripts/run-verification.sh             # smoke, regression and random
+scripts/run-verification.sh             # smoke, regression, random, negative
 ```
 
 Compilation and test logs and per-run Verilator coverage databases are saved in
 `build/logs/`. GitHub Actions uploads that directory as the `uvm-verification`
-artifact. A run passes when the simulator exits successfully, the scoreboard
+artifact. The random mode builds a solver-enabled image from the pinned Verilator base and records the Z3 version. Positive runs pass when the simulator exits successfully, the scoreboard
 completes its checks, UVM reports zero errors and fatals, and the coverage
 database exists. Extended tests also require every functional coverage
 combination listed below.
@@ -77,6 +81,7 @@ combination listed below.
 | Byte writes | Exercise all 16 strobe masks, including no-op and full-word writes, and check the resulting data. |
 | Invalid accesses | Check both read and write responses on misaligned and unmapped addresses. Check that the invalid writes leave the register model intact. |
 | Backpressure | Hold off read and write response acceptance. Assertions check that valid and payloads stay stable until accepted. |
+| Intent and negative control | Compare immutable request snapshots with passive monitor transactions. Require detection of a deliberately corrupted physical write. |
 | Coverage | Require all mapped registers, both invalid-address categories on reads and writes, and all strobe masks. Cross observed response by stall for reads and observed channel order by response by stall for writes. |
 
 The original driver issues one operation at a time. The regression covers read-after-write
@@ -87,7 +92,7 @@ reset during a transaction are outside its scope.
 
 - `rtl/axi_lite_regs.sv` — register bank and AXI4-Lite channels
 - `tb/axi_lite_if.sv` — interface and channel assertions
-- `tb/axi_lite_pkg.sv` — transaction, sequences, driver, monitor, agent,
-  scoreboard, coverage, environment, and tests
+- `tb/axi_lite_pkg.sv` — UVM package and shared declarations
+- `tb/uvm/` — separate transaction, sequence, driver, monitor, agent, scoreboard, coverage, environment, and test headers
 - `tb/tb_top.sv` — DUT hookup, clock, reset, and watchdog
 - `scripts/run-verification.sh` — reproducible compilation and seeded runs
