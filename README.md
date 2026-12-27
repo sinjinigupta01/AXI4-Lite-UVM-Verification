@@ -87,6 +87,12 @@ unchanged and returns `OKAY`. Misaligned or unmapped addresses return
 `SLVERR`, with zero read data and no register updates. A read accepted on the
 same edge as a write commits samples the old register value.
 
+## Clock and reset
+
+Everything runs on one clock, `clk`, so there is no clock domain crossing in this design. The SPI wrapper shares that clock with the SPI master. The master generates SCLK from it, and MISO timing against SCLK is covered in the [SPI project](https://github.com/sinjinigupta01/SPI-Master-RTL-to-STA/blob/main/docs/CDC.md).
+
+`rst_n` is a synchronous reset, active low. AXI requires reset to be released on a clock edge, and this design relies on that: whoever drives `rst_n` from an asynchronous source must put a reset synchronizer in front of it.
+
 ## Run the tests
 
 With Git, Bash, and Docker on Linux, macOS, or WSL, run:
