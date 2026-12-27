@@ -15,7 +15,9 @@ jobs:
     timeout-minutes: 25
     steps:
       - uses: actions/checkout@v5
-      - name: Compile and run directed and random UVM regressions
+      - name: Test RTL coverage reporter
+        run: python3 -m unittest discover -s scripts -p 'test_rtl_coverage.py'
+      - name: Compile and run UVM regressions and RTL coverage
         run: scripts/run-verification.sh
       - name: Upload simulation logs and coverage databases
         if: always()
