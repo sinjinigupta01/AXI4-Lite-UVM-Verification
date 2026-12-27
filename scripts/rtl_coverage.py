@@ -5,7 +5,12 @@ import json
 from pathlib import Path
 
 METRICS = ("line", "branch", "expr", "toggle")
-MINIMUM = {"line": 100, "branch": 100, "expr": 90, "toggle": 95}
+MINIMUM = {"line": 100, "branch": 100, "expr": 100, "toggle": 99.4}
+CONSTANT_TOGGLES = {
+    f"{signal}[0]:{transition}"
+    for signal in ("bresp", "rresp")
+    for transition in ("0->1", "1->0")
+}
 TARGET = "rtl/axi_lite_regs.sv"
 
 
@@ -65,6 +70,20 @@ def merge(paths):
     return report
 
 
+def gate_failures(report):
+    failures = []
+    for metric, data in report.items():
+        if 100 * data["hit"] < data["minimum"] * data["total"]:
+            failures.append(f"{metric} below {data['minimum']}%")
+        if metric == "toggle":
+            # Keep constant points visible.
+            unexpected = [point for point in data["uncovered"]
+                          if point["point"] not in CONSTANT_TOGGLES]
+            if unexpected:
+                failures.append(f"{len(unexpected)} unexpected uncovered toggle points")
+    return failures
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--output", type=Path, required=True)
@@ -79,13 +98,11 @@ def main():
     payload = {"rtl": TARGET, "databases": [str(path) for path in args.databases],
                "thresholds_enforced": args.enforce, "metrics": report}
     args.output.write_text(json.dumps(payload, indent=2) + "\n")
-    failures = []
     for metric, data in report.items():
         print(f"RTL_COVERAGE {metric}: {data['hit']}/{data['total']} ({data['percent']:.2f}%)")
         for point in data["uncovered"]:
             print(f"  MISS {metric} {point['file']}:{point['line']} {point['point']} {point['hierarchy']}")
-        if 100 * data["hit"] < data["minimum"] * data["total"]:
-            failures.append(metric)
+    failures = gate_failures(report)
     if args.enforce and failures:
         parser.exit(1, f"RTL coverage below target: {', '.join(failures)}\n")
 

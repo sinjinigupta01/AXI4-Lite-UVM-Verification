@@ -23,7 +23,7 @@ pin-level stress bench have separate evidence and coverage denominators.
 | AXI-12 | No lost, duplicated or unsolicited responses | All positive UVM tests | Intent queues; transaction counts and cycle checks | Empty queues, exact completed/aborted counts |
 | AXI-13 | Checker detects request corruption | Deliberate physical WDATA bit flip | Intent comparison | Exactly one AXI_INTENT error, no other errors/fatals |
 | AXI-14 | Tests are reproducible | Seeded random and duplex suites | Request trace comparison | Exact seed replay; distinct streams across seeds |
-| AXI-15 | RTL coverage is measured and gated | Merged positive UVM database set | DUT-only point union; threshold report | Line 100%, branch 100%, expression ≥90%, toggle ≥95% |
+| AXI-15 | RTL coverage is measured and gated | Merged positive UVM database set | DUT-only point union; threshold report | Line 100%, branch 100%, expression 100%, toggle ≥99.4%; only documented constant response bits may miss |
 | RAL-01 | Extended register access/prediction | RAL test | Register mirror and actual bus values | RAL_PASS; zero unexpected errors |
 | RAL-02 | Counter increment and rollover | RAL counter test | Counter comparisons and bit directions | 64/64 bit-direction targets |
 | EXT-01 | Extended peripheral progress and safety | Formal and concurrent stress | Separate model, assertions and proofs | See [formal/stress scope](subsystem.md) |
@@ -47,6 +47,25 @@ trace and summary. These counts are independent of the serialized 40-target
 UVM suite and the extended peripheral stress suite. The reset sequences verify
 all four registers after each abort and then complete new write/read traffic.
 
+## Measured regression
+
+[CI run 52048499931](https://github.com/sinjinigupta01/AXI4-Lite-UVM-Verification/actions/runs/52048499931)
+completed all three seeds and the replay with zero unexpected UVM errors or fatals.
+
+| Metric | Result |
+| --- | ---: |
+| Completed duplex transactions (three seeds) | 654 |
+| Reset-aborted requests (three seeds) | 21 |
+| Simultaneous response-pending cycles | 261 |
+| Changed-data same-address collisions | 11 |
+| Functional duplex targets (each seed) | 15/15 |
+| Line | 3/3 (100%) |
+| Branch | 24/24 (100%) |
+| Expression | 40/40 (100%) |
+| Toggle | 688/692 (99.42%) |
+
+The exact replay is excluded from the three-seed totals.
+
 ## Code coverage closure
 
 Run `scripts/run-verification.sh` to generate and gate
@@ -57,11 +76,12 @@ testbench instrumentation. Verilator expression coverage is a tool-defined
 Boolean term coverage metric, not MC/DC. A point is covered when its
 counter is nonzero in at least one included run. The point identities must
 match for every database. The JSON and log list each uncovered point rather
-than silently removing it. No coverage exclusions are applied. Review
-constant or unreachable toggle/expression points before attempting further
-closure. The report does not establish exhaustive protocol compliance.
+than silently removing it. No coverage exclusions are applied. The only permitted missed toggle points are
+both directions of `BRESP[0]` and `RRESP[0]`. The RTL returns only OKAY (00)
+and SLVERR (10), so these bits are constant zero; their four directions remain
+in the raw denominator. Any other uncovered toggle point fails the gate. The report does not establish exhaustive protocol compliance.
 
 See the `uvm-verification` Actions artifact for raw databases, seed traces,
 summary logs and the JSON report. The Python parser's unit tests cover
 union/filtering, missing instrumentation, duplicate inputs, incomplete coverage
-and inconsistent point sets.
+inconsistent point sets, and unexpected toggle holes.

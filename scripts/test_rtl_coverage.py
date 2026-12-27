@@ -2,7 +2,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from rtl_coverage import METRICS, merge, read_database
+from rtl_coverage import CONSTANT_TOGGLES, METRICS, gate_failures, merge, read_database
 
 
 def row(metric, count, line=1, path="rtl/axi_lite_regs.sv"):
@@ -44,6 +44,14 @@ class CoverageTests(unittest.TestCase):
         file.write_text(row("line", 1))
         with self.assertRaisesRegex(ValueError, "missing branch"):
             read_database(file)
+
+    def test_closure_gate(self):
+        report = merge([self.database("a.dat", 1, 1)])
+        report["toggle"].update(hit=688, total=692, percent=99.42,
+                                uncovered=[{"point": point} for point in CONSTANT_TOGGLES])
+        self.assertEqual(gate_failures(report), [])
+        report["toggle"]["uncovered"][0]["point"] = "registers[0]:0->1"
+        self.assertIn("1 unexpected uncovered toggle points", gate_failures(report))
 
     def test_duplicate_database(self):
         file = self.database("a.dat", 1, 1)

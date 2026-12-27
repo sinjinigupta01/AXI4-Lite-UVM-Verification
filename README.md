@@ -47,9 +47,17 @@ The runner also checks exact seed replay.
 
 The merged positive UVM coverage report includes only the four-register DUT's
 line, branch, expression and toggle instrumentation. CI checks 100% line and
-branch, at least 90% expression and 95% toggle coverage and records every
-uncovered point in its report. See the [verification plan](docs/verification-plan.md)
+branch and expression coverage, at least 99.4% toggle coverage and no unexpected
+uncovered toggle points. The report records every missed point, including the
+constant-zero response low bits. See the [verification plan](docs/verification-plan.md)
 for requirement-to-test mapping, coverage scope and reproducible commands.
+
+[Measured PR run](https://github.com/sinjinigupta01/AXI4-Lite-UVM-Verification/actions/runs/52048499931):
+654 completed concurrent operations and 21 reset-aborted requests across three
+seeds, 15/15 targets on every seed, exact replay, and no unexpected UVM errors.
+DUT-only coverage was 3/3 line, 24/24 branch, 40/40 expression and 688/692 toggle
+(99.42%). The remaining four toggle directions are the constant-zero
+`BRESP[0]` and `RRESP[0]` bits.
 
 ## Register map
 
