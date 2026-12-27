@@ -3,6 +3,7 @@ module tb_top;
   timeprecision 1ps;
   import uvm_pkg::*;
   import axi_lite_pkg::*;
+  import axi_duplex_pkg::*;
 
   bit clk;
   always #5 clk = ~clk;

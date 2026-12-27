@@ -7,7 +7,7 @@ The regression runs with Docker, Verilator 5.054, Accellera UVM 2020.3.1 and Z3 
 
 ## Extended verification and SPI integration
 
-[Measured results](docs/verification-progress.md) · [Commands, register map and fault injection](docs/subsystem.md) · [UVM RAL](docs/ral.md)
+[Measured results](docs/verification-progress.md) · [Commands, register map and fault injection](docs/subsystem.md) · [UVM RAL](docs/ral.md) · [Verification plan and traceability](docs/verification-plan.md)
 
 The extended SystemVerilog peripheral supports overlapping reads and writes. The stress bench checked 102,400 transactions over 50 seeds. The SPI wrapper adds two four-entry FIFOs and masked interrupts. Each RX variant passed 1,024 direct loopback words and 32 clocked echo frames across all four SPI modes. The echo test checks that a full RX FIFO blocks launches and that queued words resume in order. See the results for formal scope, coverage denominators and physical timing.
 
@@ -35,6 +35,30 @@ The driver publishes a request snapshot before driving the pins. The passive mon
 
 The UVM runner requires all 40 explicit functional targets (4 read crosses, 12 write crosses, 16 strobe masks, 4 registers and 4 invalid-address targets). It saves numbered request traces, compares the first seed byte-for-byte against a replay, and verifies that other seeds generate different random request streams. The negative control is isolated from passing tests. These tests do not change the standalone stress coverage denominator.
 
+## Concurrent UVM and RTL coverage
+
+The duplex UVM test uses separate read and write agents and sequencers, a passive
+cycle monitor, independent intent queues and a cycle-aware register scoreboard.
+It checks simultaneous outstanding read/write traffic, old-data read/commit
+collisions, backpressure on a second same-direction request, six reset-abort
+windows and post-reset recovery. Each seed must meet 15 additional observed targets,
+complete 121 reads and 97 writes, and account for seven aborted requests.
+The runner also checks exact seed replay.
+
+The merged positive UVM coverage report includes only the four-register DUT's
+line, branch, expression and toggle instrumentation. CI checks 100% line and
+branch and expression coverage, at least 99.4% toggle coverage and no unexpected
+uncovered toggle points. The report records every missed point, including the
+constant-zero response low bits. See the [verification plan](docs/verification-plan.md)
+for requirement-to-test mapping, coverage scope and reproducible commands.
+
+[Measured PR run](https://github.com/sinjinigupta01/AXI4-Lite-UVM-Verification/actions/runs/52048499931):
+654 completed concurrent operations and 21 reset-aborted requests across three
+seeds, 15/15 targets on every seed, exact replay, and no unexpected UVM errors.
+DUT-only coverage was 3/3 line, 24/24 branch, 40/40 expression and 688/692 toggle
+(99.42%). The remaining four toggle directions are the constant-zero
+`BRESP[0]` and `RRESP[0]` bits.
+
 ## Register map
 
 | Byte address | Register | Access | Reset |
@@ -61,8 +85,10 @@ scripts/run-verification.sh regression  # extended test at seeds 1, 17, and 101
 scripts/run-verification.sh random      # constrained-random transaction pairs
 scripts/run-verification.sh random 17   # replay a specific seed
 scripts/run-verification.sh negative    # detect a corrupted bus write
+scripts/run-verification.sh duplex      # concurrent requests and reset recovery
+scripts/run-verification.sh duplex 17   # replay a concurrent seed
 scripts/run-verification.sh ral         # RAL and counter rollover
-scripts/run-verification.sh             # smoke, regression, random, negative
+scripts/run-verification.sh             # all positive suites + negative
 ```
 
 Compilation and test logs and per-run Verilator coverage databases are saved in
@@ -84,9 +110,9 @@ combination listed below.
 | Intent and negative control | Compare immutable request snapshots with passive monitor transactions. Require detection of a deliberately corrupted physical write. |
 | Coverage | Require all mapped registers, both invalid-address categories on reads and writes, and all strobe masks. Cross observed response by stall for reads and observed channel order by response by stall for writes. |
 
-The original driver issues one operation at a time. The regression covers read-after-write
-ordering and independent write handshakes. Concurrent read/write traffic and
-reset during a transaction are outside its scope.
+The serialized driver covers read-after-write ordering and independent write handshakes.
+The separate duplex UVM environment covers concurrent traffic and reset during
+transactions. See the [requirement matrix](docs/verification-plan.md).
 
 ## Source layout
 
@@ -94,5 +120,7 @@ reset during a transaction are outside its scope.
 - `tb/axi_lite_if.sv` — interface and channel assertions
 - `tb/axi_lite_pkg.sv` — UVM package and shared declarations
 - `tb/uvm/` — separate transaction, sequence, driver, monitor, agent, scoreboard, coverage, environment, and test headers
+- `tb/uvm/axi_duplex_pkg.sv` and `tb/uvm/duplex/` — concurrent UVM environment
 - `tb/tb_top.sv` — DUT hookup, clock, reset, and watchdog
+- `scripts/rtl_coverage.py` — DUT-only coverage union and threshold report
 - `scripts/run-verification.sh` — reproducible compilation and seeded runs

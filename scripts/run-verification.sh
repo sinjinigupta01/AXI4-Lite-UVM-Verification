@@ -5,8 +5,8 @@ cd "$(dirname "$0")/.."
 mode=${1:-all}
 seed_override=${2:-}
 case "$mode" in
-  smoke|regression|random|negative|ral|all) ;;
-  *) printf 'Usage: %s [smoke|regression|random|negative|ral|all] [seed]\n' "$0" >&2; exit 2 ;;
+  smoke|regression|random|negative|duplex|ral|all) ;;
+  *) printf 'Usage: %s [smoke|regression|random|negative|duplex|ral|all] [seed]\n' "$0" >&2; exit 2 ;;
 esac
 if [[ $# -gt 2 || ( -n "$seed_override" && ! "$seed_override" =~ ^[1-9][0-9]{0,8}$ ) ||
       ( -n "$seed_override" && "$mode" == ral ) ]]; then
@@ -66,8 +66,11 @@ fi
   "$image" --binary --timing --assert --coverage -j "${BUILD_JOBS:-2}" \
   --top-module tb_top --Mdir build/obj --timescale 1ns/1ps -Wno-fatal \
   +define+UVM_NO_DPI +incdir+build/uvm/src build/uvm/src/uvm_pkg.sv \
-  tb/axi_lite_if.sv rtl/axi_lite_regs.sv tb/axi_lite_pkg.sv tb/tb_top.sv \
+  tb/axi_lite_if.sv rtl/axi_lite_regs.sv tb/axi_lite_pkg.sv \
+  tb/uvm/axi_duplex_pkg.sv tb/tb_top.sv \
   2>&1 | tee build/logs/compile.log
+
+coverage_files=()
 
 run_test() {
   local test=$1 seed=$2 reads=$3 writes=$4 expected_errors=${5:-0} suffix=${6:-}
@@ -85,6 +88,9 @@ run_test() {
   grep '^STIMULUS:' "${prefix}.log" > "${prefix}.stimulus"
   test "$(wc -l < "${prefix}.stimulus")" -eq "$count"
   test -s "${prefix}.dat"
+  if [[ "$expected_errors" == 0 && -z "$suffix" ]]; then
+    coverage_files+=("${prefix}.dat")
+  fi
   if [[ "$test" == axi_regression_test || "$test" == axi_random_regression_test ]]; then
     grep -Fxq 'COVERAGE_TARGETS: 40/40' "${prefix}.log"
   fi
@@ -131,4 +137,50 @@ if [[ "$mode" == random || "$mode" == all ]]; then
 fi
 if [[ "$mode" == negative || "$mode" == all ]]; then
   run_test axi_corrupt_write_test "${seeds[0]}" 2 1 1
+fi
+
+run_duplex() {
+  local seed=$1 suffix=${2:-}
+  local prefix="build/logs/axi_duplex_test_${seed}${suffix}"
+  rm -f "${prefix}.dat" "${prefix}.stimulus"
+  printf 'SEED: %s TEST: axi_duplex_test\n' "$seed" | tee "${prefix}.log"
+  "${container[@]}" --entrypoint /src/build/obj/Vtb_top "$image" \
+    +UVM_TESTNAME=axi_duplex_test "+verilator+seed+$seed" "+verilator+coverage+file+${prefix}.dat" \
+    2>&1 | tee -a "${prefix}.log"
+  grep -Eq 'UVM_ERROR[[:space:]]*:[[:space:]]*0[[:space:]]*$' "${prefix}.log"
+  grep -Eq 'UVM_FATAL[[:space:]]*:[[:space:]]*0[[:space:]]*$' "${prefix}.log"
+  grep -Fxq 'DUPLEX_TARGETS: 15/15 reset=3f blocked=111 collisions=111' "${prefix}.log"
+  grep -Eq '^DUPLEX_PASS reads=121 writes=97 aborted_r=2 aborted_w=5 dual_cycles=[1-9][0-9]* changed_collisions=[1-9][0-9]* resets=6$' "${prefix}.log"
+  grep '^DUPLEX_INTENT:' "${prefix}.log" > "${prefix}.stimulus"
+  test "$(wc -l < "${prefix}.stimulus")" -eq 225
+  test -s "${prefix}.dat"
+  if [[ -z "$suffix" ]]; then
+    coverage_files+=("${prefix}.dat")
+  fi
+}
+
+if [[ "$mode" == duplex || "$mode" == all ]]; then
+  for seed in "${seeds[@]}"; do
+    run_duplex "$seed"
+  done
+  seed=${seeds[0]}
+  run_duplex "$seed" _replay
+  cmp "build/logs/axi_duplex_test_${seed}.stimulus" "build/logs/axi_duplex_test_${seed}_replay.stimulus"
+  grep '^DUPLEX_PASS ' "build/logs/axi_duplex_test_${seed}.log" > build/logs/duplex_summary.txt
+  grep '^DUPLEX_PASS ' "build/logs/axi_duplex_test_${seed}_replay.log" | cmp build/logs/duplex_summary.txt -
+  printf 'DUPLEX_REPLAY_PASS: seed=%s requests=225\n' "$seed" | tee build/logs/duplex_replay.log
+  for other in "${seeds[@]:1}"; do
+    if cmp -s "build/logs/axi_duplex_test_${seed}.stimulus" "build/logs/axi_duplex_test_${other}.stimulus"; then
+      printf 'Duplex streams unexpectedly identical: %s %s\n' "$seed" "$other" >&2
+      exit 1
+    fi
+  done
+fi
+
+if [[ "$mode" == all ]]; then
+  python3 scripts/rtl_coverage.py --enforce --output build/logs/rtl_coverage.json "${coverage_files[@]}" \
+    | tee build/logs/rtl_coverage.log
+elif [[ "$mode" == duplex ]]; then
+  python3 scripts/rtl_coverage.py --output build/logs/rtl_coverage.json "${coverage_files[@]}" \
+    | tee build/logs/rtl_coverage.log
 fi
