@@ -20,6 +20,8 @@ interface stress_if (
   bit [17:0] collision_bins;
   bit [7:0] w1c_bins;
   bit collision_pending;
+  bit took_aw, took_w, took_ar, in_reset;
+  int blocked_aw, blocked_w, blocked_ar, error_resets;
   int collision_index;
 
   function automatic int policy(input int addr);
@@ -107,7 +109,14 @@ interface stress_if (
     int slot;
     // Sample READY after signals settle.
     @(posedge clk);
+    took_aw = 0;
+    took_w  = 0;
+    took_ar = 0;
     if (!rst_n) begin
+      if ({awready, wready, arready} !== 0) $fatal(1, "READY during reset %0t", $time);
+      if (in_reset && {bresp, rresp, rdata} !== 0) $fatal(1, "response state survived reset %0t", $time);
+      if (!in_reset && ((expect_b && write_error) || (expect_r && read_error))) error_resets++;
+      in_reset = 1;
       collision_pending = 0;
       have_address = 0;
       have_data = 0;
@@ -116,6 +125,10 @@ interface stress_if (
       foreach (model[i]) model[i] = 0;
       model[7] = 'h41584901;
     end else begin
+      in_reset = 0;
+      // READY is fully determined by what is pending.
+      if ({awready, wready, arready} !== {!have_address && !expect_b, !have_data && !expect_b, !expect_r})
+        $fatal(1, "READY seed=%0d time=%0t", seed, $time);
       if ({rvalid,bvalid} !== {expect_r,expect_b} || control_value!==model[0] || config_value!==model[4] ||
           irq!== (|(model[2]&model[3])))
         $fatal(1, "STATE seed=%0d time=%0t", seed, $time);
@@ -137,11 +150,15 @@ interface stress_if (
           expect_b = 0;
         end else write_stalled = 1;
       end
-      if ((awvalid && !awready) || (wvalid && !wready) || (arvalid && !arready))
-        $fatal(1, "unexpected backpressure");
+      blocked_aw += int'(awvalid && !awready);
+      blocked_w  += int'(wvalid && !wready);
+      blocked_ar += int'(arvalid && !arready);
       take_aw = awvalid && awready;
       take_w  = wvalid && wready;
       take_ar = arvalid && arready;
+      took_aw = take_aw;
+      took_w  = take_w;
+      took_ar = take_ar;
       // Reads see precommit data.
       if (take_ar) begin
         expect_r = 1;
@@ -208,10 +225,54 @@ interface stress_if (
     errors = 0;
     status = 0;
     tick();
+    if (in_reset) tick();
     rst_n = 1;
+  endtask
+
+  // Requests are raised whenever a channel is free and then held until accepted,
+  // so new requests wait behind pending ones on all three channels. Resets hit
+  // any state. The model in tick() checks every clock.
+  task automatic saturate(input int cycles);
+    blocked_aw = 0;
+    blocked_w = 0;
+    blocked_ar = 0;
+    error_resets = 0;
+    for (int i = 0; i < cycles; i++) begin
+      if (!awvalid && $urandom_range(3) != 0) begin
+        awvalid = 1;
+        awaddr  = random_address();
+      end
+      if (!wvalid && $urandom_range(3) != 0) begin
+        wvalid = 1;
+        wdata  = $urandom;
+        wstrb  = 4'($urandom);
+      end
+      if (!arvalid && $urandom_range(3) != 0) begin
+        arvalid = 1;
+        araddr  = random_address();
+      end
+      bready = 1'($urandom);
+      rready = 1'($urandom);
+      events = $urandom;
+      errors = $urandom;
+      status = $urandom;
+      done   = 1'($urandom);
+      if ($urandom_range(99) == 0) reset_bus();
+      else begin
+        tick();
+        if (took_aw) awvalid = 0;
+        if (took_w) wvalid = 0;
+        if (took_ar) arvalid = 0;
+      end
+    end
+    if (blocked_aw < 100 || blocked_w < 100 || blocked_ar < 100 || error_resets < 3)
+      $fatal(1, "Weak saturation: aw=%0d w=%0d ar=%0d error_resets=%0d",
+             blocked_aw, blocked_w, blocked_ar, error_resets);
+    reset_bus();
   endtask
   task automatic run_bus();
     int aw_delay, w_delay, ar_delay, cycle;
+    string summary;
     if (!$value$plusargs("CASE=%d", seed)) seed = 1;
     reset_bus();
     // Vary reset timing per channel.
@@ -290,8 +351,13 @@ interface stress_if (
       $fatal(1, "Pending at drain: AW=%b W=%b B=%b R=%b", have_address, have_data, expect_b, expect_r);
     reset_bus();
     tick();
-    $display("STRESS_PASS %0d %0d %0d %0d %h %h %h %h %h %h", seed, reads, writes, collisions, write_bins,
-             read_bins, mask_bins, reset_bins, collision_bins, w1c_bins);
+    // The reported counts and bins describe the paired traffic above only.
+    summary = $sformatf("STRESS_PASS %0d %0d %0d %0d %h %h %h %h %h %h", seed, reads, writes, collisions,
+                        write_bins, read_bins, mask_bins, reset_bins, collision_bins, w1c_bins);
+    saturate(6000);
+    $display("SATURATION_PASS blocked aw=%0d w=%0d ar=%0d, resets on an error response=%0d",
+             blocked_aw, blocked_w, blocked_ar, error_resets);
+    $display("%s", summary);
   endtask
 endinterface
 

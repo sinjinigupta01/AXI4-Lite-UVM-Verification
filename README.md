@@ -7,9 +7,21 @@ The regression runs with Docker, Verilator 5.054, Accellera UVM 2020.3.1 and Z3 
 
 ## Extended verification and SPI integration
 
-[Measured results](docs/verification-progress.md) · [Commands, register map and fault injection](docs/subsystem.md) · [UVM RAL](docs/ral.md) · [Verification plan and traceability](docs/verification-plan.md)
+[Measured results](docs/verification-progress.md) · [Commands, register map and fault injection](docs/subsystem.md) · [UVM RAL](docs/ral.md) · [Verification plan and traceability](docs/verification-plan.md) · [Error log](docs/error-log.md)
 
 The extended SystemVerilog peripheral supports overlapping reads and writes. The stress bench checked 102,400 transactions over 50 seeds. The SPI wrapper adds two four-entry FIFOs and masked interrupts. Each RX variant passed 1,024 direct loopback words and 32 clocked echo frames across all four SPI modes. The echo test checks that a full RX FIFO blocks launches and that queued words resume in order. See the results for formal scope, coverage denominators and physical timing.
+
+## Are the tests strong enough?
+
+Coverage shows what was exercised, not whether a mistake would be noticed. So every simple RTL bug was planted, one at a time: a wrong operator, a missing reset, a forgotten condition.
+
+| Design | Bugs planted | Caught | No visible effect | Missed |
+|---|---:|---:|---:|---:|
+| `axi_lite_regs` | 134 | 125 | 9 | 0 |
+| `axi_lite_peripheral` | 199 | 188 | 11 | 0 |
+| `axi_spi` wrapper and its register hooks | 142 | 141 | 1 | 0 |
+
+The first run found real holes, such as a FIFO that was never reset while it held data. The [error log](docs/error-log.md) describes each one, why it was there and how it was closed. The audit itself runs in CI in [dv-regression-framework](https://github.com/sinjinigupta01/dv-regression-framework).
 
 ## Original four-register regression results
 

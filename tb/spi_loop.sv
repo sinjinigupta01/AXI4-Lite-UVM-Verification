@@ -198,6 +198,55 @@ module spi_loop #(
     echo_active = 0;
     $display("ECHO_PASS mode=%0d frames=%0d simultaneous=%0d", mode, frames, coincident);
   endtask
+  // Reset while both FIFOs hold data and all four pointers are nonzero.
+  task automatic check_occupied_reset();
+    reset_bus();
+    write_reg(CONTROL, 1);
+    for (int i = 0; i < 3; i++) write_reg(TX_DATA, 'h30 + i);
+    wait (dut.rx_count == 3);
+    @(negedge clk);
+    write_reg(CONTROL, 0);
+    for (int i = 0; i < 2; i++) write_reg(TX_DATA, 'h50 + i);
+    check_read(RX_DATA, 'h30);
+    check_read(STATUS, 'h24);                 // two bytes waiting in each FIFO
+    if (dut.tx_write_ptr == 0 || dut.tx_read_ptr == 0 || dut.rx_write_ptr == 0 || dut.rx_read_ptr == 0)
+      $fatal(1, "pointers not moved");
+    reset_bus();
+    check_read(STATUS, 1);
+    check_read(WORD_COUNT, 0);
+    check_read(CONTROL, 0);
+    // New bytes must come back, not old ones.
+    write_reg(CONTROL, 1);
+    for (int i = 0; i < 2; i++) write_reg(TX_DATA, 'h70 + i);
+    wait (dut.rx_count == 2);
+    repeat (8) @(negedge clk);
+  endtask
+
+  // A second read of RX_DATA waits while the first response is stalled.
+  // Each accepted read pops exactly one byte.
+  task automatic check_held_read();
+    araddr  = RX_DATA;
+    arvalid = 1;
+    @(negedge clk);
+    repeat (5) begin
+      if (arready || !rvalid || rdata !== 'h70 || rresp !== 0) $fatal(1, "stalled read %h", rdata);
+      if (dut.rx_count != 1) $fatal(1, "held request popped again");
+      @(negedge clk);
+    end
+    rready = 1;
+    @(negedge clk);
+    rready = 0;
+    if (rvalid || !arready) $fatal(1, "first read not retired");
+    @(negedge clk);
+    arvalid = 0;
+    if (!rvalid || rdata !== 'h71 || rresp !== 0) $fatal(1, "second read %h", rdata);
+    rready = 1;
+    @(negedge clk);
+    rready = 0;
+    check_read(STATUS, 1);
+    check_read(ERROR_STATUS, 0);
+    $display("FIFO_PASS occupied reset and held read");
+  endtask
   initial begin
     if ($test$plusargs("trace")) begin
       $dumpfile("spi.vcd");
@@ -249,6 +298,8 @@ module spi_loop #(
       $display("MODE_PASS mode=%0d checked=256", mode);
     end
     for (int mode = 0; mode < 4; mode++) check_boundary(mode);
+    check_occupied_reset();
+    check_held_read();
     $display("SPI_PASS indexed=%0d words=%0d flips=%0d", RX_INDEXED, checked_words, flips);
     $finish;
   end

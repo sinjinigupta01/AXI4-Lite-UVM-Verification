@@ -12,6 +12,7 @@ for i in 0 1; do
     rtl/axi_spi.sv rtl/axi_lite_peripheral.sv build/spi/rtl/{reset_sync,spi_master}.sv tb/spi_loop.sv
   obj_spi$i/Vspi_loop +trace | tee build/logs/spi$i.log
   grep -q "SPI_PASS indexed=$i words=1024" build/logs/spi$i.log
+  grep -qx "FIFO_PASS occupied reset and held read" build/logs/spi$i.log
   for mode in 0 1 2 3; do
     grep -qx "ECHO_PASS mode=$mode frames=8 simultaneous=4" "build/logs/spi$i.log"
   done

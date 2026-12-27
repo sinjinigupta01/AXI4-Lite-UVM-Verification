@@ -84,12 +84,13 @@
       // Establish nonzero register state.
       run_pair(make_seq(1, 0, 32'hffff_ffff, 4'hf), null);
       run_pair(null, make_seq(0, 0));
+      // Windows 3 and 4 abort an error response, so its code must clear too.
       if (window != 3)
-        wseq = make_seq(1, 0, 32'h7654_3210, 4'hf,
+        wseq = make_seq(1, window == 4 ? 32'h40 : 0, 32'h7654_3210, 4'hf,
                         window == 0 ? ADDRESS_FIRST : (window == 1 ? DATA_FIRST : SAME_CYCLE),
                         0, 12);
       if (window == 3 || window == 5)
-        rseq = make_seq(0, 0, 0, 0, SAME_CYCLE, 0, 12);
+        rseq = make_seq(0, window == 3 ? 32'h40 : 0, 0, 0, SAME_CYCLE, 0, 12);
       fork
         begin
           if (wseq != null) wseq.start(env.write_agent.sequencer);
